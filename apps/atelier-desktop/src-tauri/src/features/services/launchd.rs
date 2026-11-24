@@ -226,14 +226,77 @@ pub fn start(def: &ServiceDef) -> Result<(), String> {
             run(Command::new("launchctl").args(["bootstrap", &domain()]).arg(&plist))
         }
         _ => {
-            if !state(&label).loaded {
-                run(Command::new("launchctl")
-                    .args(["bootstrap", &domain()])
-                    .arg(agent_plist_path(&label)))?;
+            // launchd refuses to bootstrap a disabled job, and "disabled" is also how the
+            // start-at-login switch is off: lift it for this one start, then put it back.
+            let off_at_login = disabled_labels().contains(&label);
+            if off_at_login {
+                set_enabled(&label, true)?;
             }
-            run(Command::new("launchctl").args(["kickstart", &format!("{}/{}", domain(), label)]))
+            let started = (|| {
+                if !state(&label).loaded {
+                    run(Command::new("launchctl")
+                        .args(["bootstrap", &domain()])
+                        .arg(agent_plist_path(&label)))?;
+                }
+                run(Command::new("launchctl").args(["kickstart", &format!("{}/{}", domain(), label)]))
+            })();
+            if off_at_login {
+                // Disabling a loaded job leaves it running; it only stops the next login's load.
+                set_enabled(&label, false)?;
+            }
+            started
         }
     }
+}
+
+/// Labels `launchctl print-disabled` marks disabled in the user's GUI domain. Older macOS
+/// prints `"label" => true`, newer `"label" => disabled`.
+fn parse_disabled(output: &str) -> std::collections::HashSet<String> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let (name, value) = line.trim().split_once("=>")?;
+            let value = value.trim();
+            (value == "disabled" || value == "true")
+                .then(|| name.trim().trim_matches('"').to_string())
+        })
+        .collect()
+}
+
+pub fn disabled_labels() -> std::collections::HashSet<String> {
+    Command::new("launchctl")
+        .args(["print-disabled", &domain()])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| parse_disabled(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default()
+}
+
+/// Whether launchd starts this service at login. Only a `kind: launchd` agent whose plist
+/// sits in ~/Library/LaunchAgents has the choice: Atelier's own `process` jobs live in
+/// ~/.atelier/launchd and never load at login, and agents elsewhere are not the user's to flip.
+pub fn at_login(def: &ServiceDef, disabled: &std::collections::HashSet<String>) -> Option<bool> {
+    if def.kind != super::registry::ServiceKind::Launchd {
+        return None;
+    }
+    let label = def.label.as_deref()?;
+    agent_plist_path(label)
+        .is_file()
+        .then(|| !disabled.contains(label))
+}
+
+fn set_enabled(label: &str, enabled: bool) -> Result<(), String> {
+    let verb = if enabled { "enable" } else { "disable" };
+    run(Command::new("launchctl").args([verb, &format!("{}/{}", domain(), label)]))
+}
+
+/// The start-at-login switch. Never starts or stops the running job.
+pub fn set_at_login(def: &ServiceDef, enabled: bool) -> Result<(), String> {
+    if at_login(def, &Default::default()).is_none() {
+        return Err("only a LaunchAgent in ~/Library/LaunchAgents can start at login".into());
+    }
+    set_enabled(def.label.as_deref().unwrap_or_default(), enabled)
 }
 
 pub fn stop(def: &ServiceDef) -> Result<(), String> {
@@ -256,6 +319,14 @@ mod tests {
         assert!(state.loaded);
         assert_eq!(state.pid, Some(4242));
         assert_eq!(state.last_exit_code, Some(78));
+    }
+
+    #[test]
+    fn parses_print_disabled_old_and_new_formats() {
+        let out = "disabled services = {\n\t\"a.on\" => enabled\n\t\"a.off\" => disabled\n\t\"b.old\" => true\n\t\"b.oldon\" => false\n}";
+        let got = parse_disabled(out);
+        assert!(got.contains("a.off") && got.contains("b.old"));
+        assert!(!got.contains("a.on") && !got.contains("b.oldon"));
     }
 
     #[test]

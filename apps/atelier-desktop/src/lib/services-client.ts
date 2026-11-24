@@ -75,6 +75,8 @@ export interface ServiceStatus {
   logPath: string | null;
   /** Cached favicon as a data URL, kept while the service is down. */
   favicon: string | null;
+  /** Whether launchd starts it at login; null when that is not this service's choice. */
+  atLogin: boolean | null;
 }
 
 export interface ServicesSnapshot {
@@ -89,6 +91,8 @@ export const servicesClient = {
   list: () => invoke<ServicesSnapshot>("list_services"),
   start: (id: string) => invoke<void>("start_service", { id }),
   stop: (id: string) => invoke<void>("stop_service", { id }),
+  setAtLogin: (id: string, enabled: boolean) =>
+    invoke<void>("set_service_at_login", { id, enabled }),
   restart: (id: string) => invoke<void>("restart_service", { id }),
   readLog: (id: string, lines?: number) =>
     invoke<string>("read_service_log", { id, lines }),

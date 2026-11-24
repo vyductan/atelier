@@ -37,7 +37,7 @@ use features::skills::updates::{check_skill_updates, update_skill};
 use features::power::{get_night_sleep, get_routine_wake, get_wake_schedule, set_night_sleep, set_wake_schedule};
 use features::services::commands::{
     get_services_order, list_services, open_services_config, read_service_log, restart_service,
-    save_services_order, start_service, stop_service,
+    save_services_order, set_service_at_login, start_service, stop_service,
 };
 
 fn main() {
@@ -115,6 +115,7 @@ fn main() {
             update_skill,
             list_services,
             start_service,
+            set_service_at_login,
             stop_service,
             restart_service,
             read_service_log,

@@ -21,6 +21,9 @@ pub struct ServiceStatus {
     pub log_path: Option<String>,
     /// Cached favicon as a data URL; kept while the service is down.
     pub favicon: Option<String>,
+    /// Whether launchd starts it at login; None when that is not this service's choice
+    /// (see `launchd::at_login`).
+    pub at_login: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -55,12 +58,14 @@ pub async fn list_services() -> Result<ServicesSnapshot, String> {
         let defs = defs.clone();
         move || {
             let listeners = discovery::listeners().unwrap_or_default();
-            let local: Vec<(Option<LaunchdState>, Option<String>)> = defs
+            let disabled = launchd::disabled_labels();
+            let local: Vec<(Option<LaunchdState>, Option<String>, Option<bool>)> = defs
                 .iter()
                 .map(|def| {
                     (
                         launchd::label_for(def).map(|label| launchd::state(&label)),
                         launchd::log_path(def).map(|p| p.display().to_string()),
+                        launchd::at_login(def, &disabled),
                     )
                 })
                 .collect();
@@ -114,7 +119,7 @@ pub async fn list_services() -> Result<ServicesSnapshot, String> {
         .into_iter()
         .zip(local)
         .zip(health_results)
-        .map(|((def, (launchd, log_path)), health)| ServiceStatus {
+        .map(|((def, (launchd, log_path, at_login)), health)| ServiceStatus {
             listener: def
                 .port
                 .and_then(|port| listeners.iter().find(|l| l.port == port).cloned()),
@@ -123,6 +128,7 @@ pub async fn list_services() -> Result<ServicesSnapshot, String> {
             launchd,
             health,
             log_path,
+            at_login,
         })
         .collect();
 
@@ -139,6 +145,13 @@ pub async fn list_services() -> Result<ServicesSnapshot, String> {
 #[tauri::command]
 pub async fn start_service(id: String) -> Result<(), String> {
     tokio::task::spawn_blocking(move || launchd::start(&registry::find(&id)?))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn set_service_at_login(id: String, enabled: bool) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || launchd::set_at_login(&registry::find(&id)?, enabled))
         .await
         .map_err(|e| e.to_string())?
 }

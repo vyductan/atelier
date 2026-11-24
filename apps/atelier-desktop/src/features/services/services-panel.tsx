@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "@acme/ui/components/button";
+import { Switch } from "@acme/ui/components/switch";
 
 import type {
   KnownListener,
@@ -256,6 +257,16 @@ function ServiceRow({
     },
   });
 
+  const atLogin = useMutation({
+    mutationFn: (enabled: boolean) => servicesClient.setAtLogin(def.id, enabled),
+    onError: (error) => {
+      addToast(`start at login ${def.id} failed: ${String(error)}`, "error");
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: SERVICES_QUERY_KEY });
+    },
+  });
+
   const run = async (kind: ServiceAction) => {
     // Stopping something Atelier did not start signals a process the user
     // launched elsewhere (often a terminal), so ask first.
@@ -366,6 +377,25 @@ function ServiceRow({
             </span>
           )}
           <span className="text-xs text-muted-foreground">{def.kind}</span>
+          {service.atLogin === null ? null : (
+            // Its own click target: toggling must not open the logs or start a drag.
+            <label
+              className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
+              title="launchd starts it when you log in (and after a reboot)"
+              onClick={(event) => event.stopPropagation()}
+              onKeyDown={(event) => event.stopPropagation()}
+              onPointerDown={(event) => event.stopPropagation()}
+            >
+              <Switch
+                size="small"
+                aria-label={`Start ${def.name ?? def.id} at login`}
+                checked={atLogin.isPending ? atLogin.variables : service.atLogin}
+                loading={atLogin.isPending}
+                onChange={(checked) => atLogin.mutate(checked)}
+              />
+              at login
+            </label>
+          )}
           {/* Its routines are what the daily wake is for. */}
           {def.id === "openmausbot" ? <WakeButton /> : null}
         </div>
