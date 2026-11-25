@@ -116,6 +116,13 @@ for W in $SRV $TST; do
 done
 
 stop
+# The e2e Supabase runs in Docker (OrbStack), which does not come back by itself after a reboot:
+# 24/11 15:00 the Tester routine found it off (panic reboot at 14:10) and tried nothing. Start it.
+if ! docker info >/dev/null 2>&1; then
+  orbctl start >> $RUN/db.log 2>&1
+  for i in {1..45}; do docker info >/dev/null 2>&1 && break; sleep 2; done
+  docker info >/dev/null 2>&1 || { print -u2 "Docker (OrbStack) không lên sau 90s (xem $RUN/db.log)"; exit 1 }
+fi
 (cd $SRV/apps/e2e && { pnpm -s db:start >> $RUN/db.log 2>&1; pnpm -s db:reset >> $RUN/db.log 2>&1 }) || { print -u2 "reset DB e2e hỏng (xem $RUN/db.log)"; exit 1 }
 
 # Same values as apps/e2e/env.ts `serverEnv` (local-only keys of the e2e Supabase, no secrets).
