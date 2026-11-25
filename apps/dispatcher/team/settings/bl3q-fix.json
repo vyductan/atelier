@@ -809,7 +809,8 @@
     "autoAllowBashIfSandboxed": true,
     "excludedCommands": [
       "/bin/zsh -f /Users/vyductan/Developer/g-bots/bl3q/tools/repro_web.sh doctor",
-      "/bin/zsh -f /Users/vyductan/Developer/g-bots/bl3q/tools/repro_web.sh dang_nhap"
+      "/bin/zsh -f /Users/vyductan/Developer/g-bots/bl3q/tools/repro_web.sh dang_nhap",
+      "/bin/zsh -f /Users/vyductan/Developer/g-bots/bl3q/tools/lai_game.sh fix"
     ],
     "filesystem": {
       "allowWrite": [
@@ -821,7 +822,8 @@
         "~/.bl3q-team/agent-state",
         "~/.bl3q-team/agent-reports",
         "~/.bl3q-team/agent-shots",
-        "~/.bl3q-team/agent-debug"
+        "~/.bl3q-team/agent-debug",
+      "~/.bl3q-team/fix"
       ],
       "denyRead": [
         "~/.ssh",
