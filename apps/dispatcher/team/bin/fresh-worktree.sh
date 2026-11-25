@@ -70,6 +70,20 @@ if ! /usr/bin/cmp -s "$TEMPLATE" "$WT/.claude/settings.json"; then
   echo "STOP: Dev's installed settings differ from team/settings/dev.json; the owner must run install-settings.sh."
   exit 2
 fi
+# `next dev` (16.x) rewrites its managed blocks in AGENTS.md whenever their text is not the
+# installed version's, in every worktree it runs in (2026-11-24/25: three tasks blocked on
+# a `#` → `##` it made). A modified AGENTS.md that differs from HEAD only inside those
+# blocks is next's, not Dev's: put the committed text back. Anything else still stops.
+strip_next_blocks() {
+  /usr/bin/awk '/<!-- BEGIN:nextjs-agent-/{s=1} !s{print} /<!-- END:nextjs-agent-/{s=0}'
+}
+for line in ${(f)"$(git status --porcelain)"}; do
+  p=${line:3}
+  [[ ${line:0:3} == " M " && ${p:t} == AGENTS.md && $p != *..* && -f "$WT/$p" && ! -L "$WT/$p" ]] || continue
+  if [[ "$(git show "HEAD:$p" | strip_next_blocks)" == "$(strip_next_blocks < "$WT/$p")" ]]; then
+    git checkout -q -- "$p" && echo "restored $p: only next dev's managed block had changed"
+  fi
+done
 if [[ -n "$(git status --porcelain)" ]]; then
   echo "STOP: the worktree has uncommitted changes; report them, do not discard them."
   exit 3
