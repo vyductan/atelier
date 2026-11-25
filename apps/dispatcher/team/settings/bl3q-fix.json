@@ -799,7 +799,9 @@
       "Edit(~/.vyductan-team/gate)",
       "Edit(~/.vyductan-team/gate/**)",
       "Edit(~/.vyductan-team/verdicts)",
-      "Edit(~/.vyductan-team/verdicts/**)"
+      "Edit(~/.vyductan-team/verdicts/**)",
+      "Edit(~/.bl3q-team/fix-chan.log)",
+      "Edit(~/.bl3q-team/fix-chan.log/**)"
     ]
   },
   "sandbox": {
@@ -823,7 +825,7 @@
         "~/.bl3q-team/agent-reports",
         "~/.bl3q-team/agent-shots",
         "~/.bl3q-team/agent-debug",
-      "~/.bl3q-team/fix"
+        "~/.bl3q-team/fix"
       ],
       "denyRead": [
         "~/.ssh",
