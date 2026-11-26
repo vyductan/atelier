@@ -31,9 +31,9 @@ A digest run starts right after each daily game run (00:00 and 09:00) finishes, 
 5. Finish with a short report:
    - for each item: what it was, the branch and sha, bl3q-verifier's game result, the outcome (merged, with the gate's tag; waiting and for what; refused and why; deferred; stuck and why), and for a recurring item the premise and what now guards it;
    - a section **"Cần bạn soi"**: read each item's decision log and list the few rows a human should check first (an escalation to another model, a review reason the owner disagreed with, a test it changed, anything marked unsure), with the log path;
-   - the items you skipped and why, one line each.
+   - the items you skipped and why, one line each: every digest item you did not hand out (a `man_la_pending` row by its `ky` and `chan`, a `chore_failures` item by its name) and every `todo` task you left alone, with what it waits for (the owner's answer to your question, the owner's spending decision, work outside `bot/`). Group rows that share one reason on one line.
 
-If the script prints nothing, or the digest has nothing worth fixing, still do steps 2a, 2b and 2c; only when they find nothing either, say so in one line and stop. There is no cap on how many items you take in one run: take every item worth fixing, one at a time.
+If the script prints nothing, or the digest has nothing worth fixing, still do steps 2a, 2b and 2c. When nothing gets handed out, still write the report: one opening line saying no work was handed out tonight, then the skipped items as above (owner 27/11: a bare "nothing new" looked like the run never happened). Only when the digest is empty and no `todo` task waits on anything, say so in one line and stop. There is no cap on how many items you take in one run: take every item worth fixing, one at a time.
 
 ## Triaging intake reports
 
