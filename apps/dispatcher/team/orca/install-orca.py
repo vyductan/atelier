@@ -50,7 +50,7 @@ WORKERS = ("dev", "review", "tester")  # bots that read the shared worker.md
 USER_MCP_DENY = ("mcp__codegraph", "mcp__supabase-eval")
 # Holds the Orca runtime's authToken (full control of Orca, agents with no sandbox included).
 RUNTIME_READ_DENY = "Read(~/Library/Application Support/orca/orca-runtime.json)"
-REPLY_CMD = f"/bin/zsh -f {TEAM}/orca/bin/orca-reply.sh *"
+REPLY_CMD = f"/bin/zsh -f {TEAM}/orca/bin/orca-reply.sh {{bot}} *"  # bound to the bot: see that script
 
 
 def owner_plugins() -> list[str]:
@@ -71,8 +71,8 @@ def build_settings(bot: str, plugins: list[str]) -> dict:
         # the sandbox writes the body to the bot's outbox, never reads Orca's runtime file.
         sb = s.setdefault("sandbox", {})
         excluded = sb.setdefault("excludedCommands", [])
-        if REPLY_CMD not in excluded:
-            excluded.append(REPLY_CMD)
+        if REPLY_CMD.format(bot=bot) not in excluded:
+            excluded.append(REPLY_CMD.format(bot=bot))
         writes = sb.setdefault("filesystem", {}).setdefault("allowWrite", [])
         if f"~/.vyductan-team/{bot}/outbox" not in writes:
             writes.append(f"~/.vyductan-team/{bot}/outbox")
@@ -128,7 +128,7 @@ def adapt_soul(bot: str) -> str:
             "When you are done, answer exactly once:\n\n"
             f"1. Write your whole report (as the rules above say) to a new file `{HOME}/.vyductan-team/{bot}/outbox/<msg id>.md`, "
             "with one Bash call: `cat > <that file> <<'REPORT'`, the report, then a line `REPORT`.\n"
-            f"2. Call Bash with exactly `/bin/zsh -f {TEAM}/orca/bin/orca-reply.sh <msg id> {HOME}/.vyductan-team/{bot}/outbox/<msg id>.md` "
+            f"2. Call Bash with exactly `/bin/zsh -f {TEAM}/orca/bin/orca-reply.sh {bot} <msg id> {HOME}/.vyductan-team/{bot}/outbox/<msg id>.md` "
             "and nothing before or after it. It prints the new message id; if it refuses, fix what it names and run it again.\n\n"
             "Your final message then only says that the report was sent.\n")
     if bot == "cos":

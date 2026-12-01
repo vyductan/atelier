@@ -1594,7 +1594,7 @@
     "autoAllowBashIfSandboxed": false,
     "excludedCommands": [
       "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/fresh-worktree.sh",
-      "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/orca/bin/orca-reply.sh *"
+      "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/orca/bin/orca-reply.sh dev *"
     ],
     "filesystem": {
       "allowWrite": [

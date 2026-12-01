@@ -115,7 +115,7 @@
     "autoAllowBashIfSandboxed": true,
     "excludedCommands": [
       "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/review-verdict.sh *",
-      "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/orca/bin/orca-reply.sh *"
+      "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/orca/bin/orca-reply.sh review *"
     ],
     "filesystem": {
       "allowWrite": [

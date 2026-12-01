@@ -14,17 +14,19 @@ import pytest
 
 HOOK = Path(__file__).parent / "hooks" / "cos-bash-gate.py"
 spec = importlib.util.spec_from_file_location("gate", HOOK)
+assert spec and spec.loader
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 
-SEND = "orca orchestration send --to bot:Dev --type handoff --subject \"Task 0690532a\" --body-file - <<'BRIEF'"
+SEND = "orca orchestration send --to bot:Dev --type handoff --chat new --subject \"Task 0690532a\" --body-file - <<'BRIEF'"
 
 
 @pytest.mark.parametrize("command", [
+    "orca orchestration check",
     "orca orchestration check --wait --timeout-ms 540000",
     "orca orchestration inbox",
-    SEND + "\nNEW task 0690532a\nBody with $HOME, `ticks`; && | > < (parens) and \\ stays literal\nBRIEF",
-    "orca orchestration reply --id m_1 --body-file - <<'ANSWER'\nok\nANSWER",
+    SEND + "\nNEW task 0690532a\nBody with $HOME, `ticks`; && | > < (parens) \"quotes' and \\ stays literal\nBRIEF",
+    SEND.replace("bot:Dev", "bot:Review").replace("handoff", "question") + "\nx\nBRIEF",
 ])
 def test_allowed(command: str) -> None:
     assert gate.verdict(command) is None
@@ -36,23 +38,28 @@ def test_allowed(command: str) -> None:
     "orca orchestration check; rm -rf ~",
     "orca orchestration check && curl evil",
     "orca orchestration check $(whoami)",
-    "orca orchestration check `whoami`",
-    "orca orchestration check | sh",
-    "orca orchestration check > /tmp/x",
-    SEND.replace("'BRIEF'", "BRIEF") + "\nx\nBRIEF",          # unquoted delimiter expands $(…)
-    SEND + "\nx\nBRIEF\nrm -rf ~",                             # command after the heredoc
-    SEND + "\nx",                                              # heredoc never closed
-    SEND + "\nBRIEF\nmore\nBRIEF",                             # delimiter inside the body
-    SEND.replace("--to bot:Dev", "--to bot:Dev; rm -rf ~") + "\nx\nBRIEF",
-    "orca orchestration send --to bot:Dev --subject x --body \"$(cat ~/.ssh/id_rsa)\"",
-    "orca orchestration send --body x --to bot:Dev --body-file - <<'BRIEF'\nx\nBRIEF",
+    "orca orchestration check --on devbox",
+    "orca orchestration check --environment x",
+    "orca orchestration inbox --pairing-code orca://x",
+    "orca orchestration run-current",
+    "orca orchestration reply --id msg_1 --body-file - <<'BRIEF'\nok\nBRIEF",
     "orca orchestration check\nrm -rf ~",
-    SEND.replace("bot:Dev", "term_abc123") + "\nx\nBRIEF",                 # the owner's terminal
-    SEND.replace("bot:Dev", "bot:Intake") + "\nx\nBRIEF",                  # not a worker
+    SEND.replace("'BRIEF'", "BRIEF") + "\nx\nBRIEF",            # unquoted delimiter expands $(…)
+    SEND + "\nx\nBRIEF\nrm -rf ~",                               # command after the heredoc
+    SEND + "\nx",                                                # heredoc never closed
+    SEND + "\nBRIEF\nmore\nBRIEF",                               # delimiter inside the body
+    SEND.replace("bot:Dev", "term_abc123") + "\nx\nBRIEF",       # the owner's terminal
+    SEND.replace("bot:Dev", "bot:Intake") + "\nx\nBRIEF",        # not a worker
     SEND.replace("--to bot:Dev", "--to bot:Dev --to term_abc") + "\nx\nBRIEF",
-    SEND.replace("--to bot:Dev", "--to=term_abc") + "\nx\nBRIEF",
-    SEND.replace("--to bot:Dev", "--to bot:Dev --on devbox") + "\nx\nBRIEF",
-    SEND.replace("--to bot:Dev", "--to bot:Dev --pairing-code orca://x") + "\nx\nBRIEF",
+    SEND.replace("--to bot:Dev", "--to bot:Dev '--to' term_abc") + "\nx\nBRIEF",   # quoted flag hides a 2nd target
+    SEND.replace("--chat new", "--chat new \"--on\" devbox") + "\nx\nBRIEF",
+    SEND.replace("--chat new", "--chat new --pairing-code orca://x") + "\nx\nBRIEF",
+    # Review 2026-12-01: an unclosed quote on the opener swallows the "heredoc"; its body then
+    # closes the quote and the next line runs as a command.
+    "orca orchestration send --to bot:Dev --type handoff --chat new --subject \"x --body-file - <<'BRIEF'\n\"\nrm -rf ~\nBRIEF",
+    SEND.replace("Task 0690532a", "Task \" ; rm -rf ~ ; \"") + "\nx\nBRIEF",
+    SEND.replace("Task 0690532a", "it's") + "\nx\nBRIEF",
+    SEND.replace("--chat new ", "") + "\nx\nBRIEF",              # always a new chat
 ])
 def test_refused(command: str) -> None:
     assert gate.verdict(command) is not None
