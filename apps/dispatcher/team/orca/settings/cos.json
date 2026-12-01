@@ -1,0 +1,133 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__vyductan-tasks__get_task",
+      "mcp__vyductan-tasks__list_tasks",
+      "mcp__vyductan-tasks__find_task_by_name",
+      "mcp__vyductan-tasks__list_task_types",
+      "mcp__vyductan-tasks__flows_for_task",
+      "mcp__vyductan-tasks__get_flow",
+      "mcp__vyductan-tasks__list_flows"
+    ],
+    "deny": [
+      "Edit",
+      "Write",
+      "NotebookEdit",
+      "mcp__agents__create_bot",
+      "mcp__agents__propose_team_setup",
+      "mcp__agents__propose_bot_deletion",
+      "mcp__agents__manage_room",
+      "mcp__agents__retry_thread",
+      "mcp__agents__propose_profile",
+      "mcp__agents__propose_model",
+      "mcp__agents__reset_cloud_computer",
+      "mcp__agents__trigger",
+      "mcp__agents__delete_trigger",
+      "mcp__agents__skill_manage",
+      "mcp__agents__mcp_server",
+      "mcp__agents__app_settings",
+      "WebFetch",
+      "WebSearch",
+      "mcp__agents__vm_exec",
+      "mcp__plugin_vercel_vercel",
+      "mcp__plugin_supabase_supabase",
+      "mcp__vyductan-tasks__delete_task",
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.gnupg/**)",
+      "Read(~/.netrc)",
+      "Read(~/.claude/**)",
+      "Read(~/.atelier/**)",
+      "Read(~/.cloudflared/**)",
+      "Read(~/Library/**)",
+      "Read(//Library/Application Support/com.cloudflare.cloudflared/**)",
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(**/*.pem)",
+      "Read(**/*.key)",
+      "Read(**/id_rsa*)",
+      "Read(**/id_ed25519*)",
+      "Read(**/.mcp.json)",
+      "Read(~/.config/**)",
+      "mcp__vyductan-tasks__add_task_attachment",
+      "mcp__vyductan-tasks__canvas_apply_ops",
+      "mcp__vyductan-tasks__canvas_create_board",
+      "mcp__vyductan-tasks__canvas_create_folder",
+      "mcp__vyductan-tasks__canvas_history",
+      "mcp__vyductan-tasks__canvas_list_boards",
+      "mcp__vyductan-tasks__canvas_move_board",
+      "mcp__vyductan-tasks__canvas_read_board",
+      "mcp__vyductan-tasks__canvas_rename_board",
+      "mcp__vyductan-tasks__canvas_render_board",
+      "mcp__vyductan-tasks__canvas_undo",
+      "mcp__vyductan-tasks__english_answer_quiz",
+      "mcp__vyductan-tasks__english_create_note",
+      "mcp__vyductan-tasks__english_create_word",
+      "mcp__vyductan-tasks__english_get_learner_profile",
+      "mcp__vyductan-tasks__english_get_weak_words",
+      "mcp__vyductan-tasks__english_search_dictionary",
+      "mcp__vyductan-tasks__english_start_quiz",
+      "mcp__vyductan-tasks__pick_task",
+      "mcp__vyductan-tasks__set_flow_step_blocker",
+      "mcp__vyductan-tasks__start_task_attachment",
+      "Edit(~/.vyductan-team/gate)",
+      "Edit(~/.vyductan-team/gate/**)",
+      "Edit(~/.vyductan-team/verdicts)",
+      "Edit(~/.vyductan-team/verdicts/**)",
+      "mcp__codegraph",
+      "mcp__supabase-eval",
+      "Read(~/Library/Application Support/orca/orca-runtime.json)"
+    ]
+  },
+  "sandbox": {
+    "filesystem": {
+      "denyWrite": [
+        "~/.vyductan-team/gate",
+        "~/.vyductan-team/verdicts"
+      ]
+    }
+  },
+  "env": {
+    "MAX_MCP_OUTPUT_TOKENS": "120000"
+  },
+  "enabledPlugins": {
+    "agent-sdk-dev@claude-plugins-official": false,
+    "claude-code-setup@claude-plugins-official": false,
+    "claude-md-management@claude-plugins-official": false,
+    "context7@claude-plugins-official": false,
+    "feature-dev@claude-plugins-official": false,
+    "frontend-design@claude-plugins-official": false,
+    "github@claude-plugins-official": false,
+    "gitlab@claude-plugins-official": false,
+    "greptile@claude-plugins-official": false,
+    "learning-output-style@claude-plugins-official": false,
+    "plugin-dev@claude-plugins-official": false,
+    "pr-review-toolkit@claude-plugins-official": false,
+    "pstack@cursor-plugins": false,
+    "pyright-lsp@claude-plugins-official": false,
+    "rust-analyzer-lsp@claude-plugins-official": false,
+    "security-guidance@claude-plugins-official": false,
+    "skill-creator@claude-plugins-official": false,
+    "swift-lsp@claude-plugins-official": false,
+    "typescript-lsp@claude-plugins-official": false,
+    "understand-anything@understand-anything": false,
+    "vercel@claude-plugins-official": false,
+    "vyductan-tasks@vyductan-plugins": false
+  },
+  "enabledMcpjsonServers": [
+    "vyductan-tasks"
+  ],
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3 /Users/vyductan/.orca/bots/cos/.claude/hooks/cos-bash-gate.py"
+          }
+        ]
+      }
+    ]
+  }
+}
