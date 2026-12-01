@@ -18,6 +18,11 @@
 version: 1
 
 teams:
+  # 2026-12-01 (owner's choice): the vyductan team RUNS ON ORCA now (team/orca/,
+  # install-orca.py derives each bot from the souls/settings here). Its three OMB
+  # routines (CoS 10:00/15:00/20:00) are paused; the OMB bots below stay as they
+  # were so bl3q and a switch back keep working. Edit the souls/settings here, then
+  # run team/orca/install-orca.py.
   # The vyductan.dev team (owner's choice 2026-11-19): CoS is its Chief, so it
   # hears about Dev/Review/Ops failures and OpenMausBot retries their failed runs.
   # Since 2026-11-21 (owner's choice) CoS hands out the work itself with
