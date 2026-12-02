@@ -22,6 +22,7 @@ import {
   PLUGIN_AGENT,
   withDisabledPlugins,
 } from "./plugin-groups";
+import type { SkillDrawerTab } from "./skill-content-drawer";
 import { SkillContentDrawer } from "./skill-content-drawer";
 import {
   describeUsage,
@@ -48,12 +49,11 @@ function sourceLabel(skill: InstalledSkill): string {
   return skill.source ?? getLocalSkillToolName(skill.path);
 }
 
+// Not updatedAt: skills.sh moves it on every update run, changed or not.
+// Real content changes are in the drawer's Changes tab.
 function formatDates(skill: InstalledSkill): string | undefined {
   if (!skill.installedAt) return undefined;
-  const installed = `Installed ${new Date(skill.installedAt).toLocaleDateString()}`;
-  return skill.updatedAt
-    ? `${installed} · Updated ${new Date(skill.updatedAt).toLocaleDateString()}`
-    : installed;
+  return `Installed ${new Date(skill.installedAt).toLocaleDateString()}`;
 }
 
 function Spinner() {
@@ -208,6 +208,7 @@ export function InstalledSkillsTable({
   const [showDisabledPlugins, setShowDisabledPlugins] = useState(false);
   /** The skill whose files the drawer shows. */
   const [viewing, setViewing] = useState<InstalledSkill | null>(null);
+  const [drawerTab, setDrawerTab] = useState<SkillDrawerTab>("files");
   // Group → expanded? Unset means the default: plugin groups start folded,
   // since one plugin can bring 40 skills; a search unfolds everything.
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(
@@ -352,7 +353,10 @@ export function InstalledSkillsTable({
         <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"
-            onClick={() => setViewing(skill)}
+            onClick={() => {
+              setDrawerTab("files");
+              setViewing(skill);
+            }}
             // Under a header, line the name up with the group name (chevron 14px + gap 6px).
             className={`block min-w-0 flex-1 cursor-pointer py-0.5 text-left ${group === null ? "" : "pl-5"} ${isUnused || reachesNoAgent ? "opacity-50" : ""}`}
           >
@@ -404,9 +408,11 @@ export function InstalledSkillsTable({
           {updates.outdated?.has(skill.name) ? (
             <button
               type="button"
-              onClick={() => onUpdate([skill.name])}
-              disabled={updates.updating !== null}
-              title="A newer version is on GitHub: update this skill"
+              onClick={() => {
+                setDrawerTab("changes");
+                setViewing(skill);
+              }}
+              title="A newer version is on GitHub: see what changes, then update"
               className="flex shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-1.5 py-px text-[11px] font-medium text-primary hover:bg-primary/20 disabled:cursor-default disabled:opacity-60"
             >
               {updates.updating === skill.name ? (
@@ -755,7 +761,19 @@ export function InstalledSkillsTable({
         ))}
       </div>
 
-      <SkillContentDrawer skill={viewing} onClose={() => setViewing(null)} />
+      <SkillContentDrawer
+        skill={viewing}
+        tab={drawerTab}
+        onTabChange={setDrawerTab}
+        outdated={
+          viewing !== null && (updates.outdated?.has(viewing.name) ?? false)
+        }
+        updating={viewing !== null && updates.updating === viewing.name}
+        onUpdate={() => {
+          if (viewing) onUpdate([viewing.name]);
+        }}
+        onClose={() => setViewing(null)}
+      />
     </div>
   );
 }

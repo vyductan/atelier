@@ -6,11 +6,20 @@ import remarkGfm from "remark-gfm";
 import { Button } from "@acme/ui/components/button";
 import { CodeBlock } from "@acme/ui/components/code-block";
 import { Drawer } from "@acme/ui/components/drawer";
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@acme/ui/components/tabs";
 
 import type { InstalledSkill } from "../../lib/skills-client";
 import type { SkillFiles } from "../../lib/tauri";
 import { getSkillFiles, openSkillPath, readSkillFile } from "../../lib/tauri";
 import { languageOf, splitFrontMatter } from "./skill-content";
+import { SkillChangesView } from "./skill-changes-view";
+
+export type SkillDrawerTab = "files" | "changes";
 
 const markdownComponents = {
   h1: (props: React.ComponentPropsWithoutRef<"h1">) => (
@@ -204,11 +213,25 @@ function SkillFilesView({
 /** Read-only view of a skill's files; editing happens in the editor. */
 export function SkillContentDrawer({
   skill,
+  tab,
+  onTabChange,
+  outdated,
+  updating,
+  onUpdate,
   onClose,
 }: {
   skill: InstalledSkill | null;
+  tab: SkillDrawerTab;
+  onTabChange: (tab: SkillDrawerTab) => void;
+  /** A skill update is waiting for this skill. */
+  outdated: boolean;
+  /** This skill is being updated right now. */
+  updating: boolean;
+  onUpdate: () => void;
   onClose: () => void;
 }) {
+  // Changes come from the skills.sh lock: plugin skills update with their plugin.
+  const hasChanges = skill !== null && !skill.plugin && skill.inStore;
   // The file on screen, for the editor/Finder buttons; the skill path until one loads.
   const [target, setTarget] = useState<string | null>(null);
   const openTarget = target ?? skill?.path ?? "";
@@ -250,7 +273,39 @@ export function SkillContentDrawer({
         </div>
       }
     >
-      {skill ? (
+      {skill && hasChanges ? (
+        <Tabs
+          value={tab}
+          onValueChange={(value) => onTabChange(value as SkillDrawerTab)}
+          className="flex h-full min-h-0 flex-col"
+        >
+          <TabsList className="mb-3 self-start">
+            <TabsTrigger value="files">Files</TabsTrigger>
+            <TabsTrigger value="changes">
+              Changes
+              {outdated ? (
+                <span className="ml-1.5 size-1.5 rounded-full bg-primary" />
+              ) : null}
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="files" className="min-h-0 flex-1">
+            <SkillFilesView
+              key={skill.path}
+              path={skill.path}
+              onTarget={setTarget}
+            />
+          </TabsContent>
+          <TabsContent value="changes" className="min-h-0 flex-1">
+            <SkillChangesView
+              key={skill.name}
+              name={skill.name}
+              outdated={outdated}
+              updating={updating}
+              onUpdate={onUpdate}
+            />
+          </TabsContent>
+        </Tabs>
+      ) : skill ? (
         <SkillFilesView
           key={skill.path}
           path={skill.path}

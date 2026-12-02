@@ -69,3 +69,11 @@ _Avoid_: duplicate, conflict, clone
 **Manual-only skill**:
 A skill the model may never start on its own; it runs only when the owner types its slash command.
 _Avoid_: hidden skill, disabled skill
+
+**Skill update**:
+A newer version of a skill waiting at its source, not yet installed. Installing it may or may not bring a **content change**.
+_Avoid_: upgrade, new release
+
+**Content change**:
+An installed **skill update** after which the skill's files really differ from before. An update run that leaves the files as they were is not one.
+_Avoid_: last updated, refresh

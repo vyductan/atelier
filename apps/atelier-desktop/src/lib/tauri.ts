@@ -574,3 +574,48 @@ export async function updateSkill(skillName: string): Promise<void> {
   ensureTauri();
   return await invoke<void>("update_skill", { skillName });
 }
+
+/** One content change of a skill: its files really differed after an update. */
+export interface SkillChange {
+  at: string;
+  oldCommit: string | null;
+  newCommit: string | null;
+  /** "atelier" = updated from Atelier (has a patch); "outside" = found already updated. */
+  via: "atelier" | "outside";
+  patch: string | null;
+  patchTruncated: boolean;
+}
+
+export interface SkillChanges {
+  installedAt: string | null;
+  source: string | null;
+  /** Newest first, at most five. */
+  changes: SkillChange[];
+}
+
+export async function getSkillChanges(skillName: string): Promise<SkillChanges> {
+  ensureTauri();
+  return await invoke<SkillChanges>("get_skill_changes", { skillName });
+}
+
+/** What installing a pending skill update would change, from GitHub. */
+export interface SkillUpdatePreview {
+  source: string;
+  base: string;
+  head: string | null;
+  compareUrl: string;
+  /** Commits that touched the skill's folder, newest first. */
+  commits: { sha: string; subject: string; date: string | null }[];
+  /** Paths relative to the skill folder, SKILL.md first; patch null for binary or huge files. */
+  files: { path: string; status: string; patch: string | null }[];
+  truncated: boolean;
+}
+
+export async function previewSkillUpdate(
+  skillName: string,
+): Promise<SkillUpdatePreview> {
+  ensureTauri();
+  return await invoke<SkillUpdatePreview>("preview_skill_update", {
+    skillName,
+  });
+}

@@ -85,12 +85,17 @@ pub async fn check_skill_updates() -> Result<Vec<String>, String> {
 #[tauri::command]
 pub async fn update_skill(skill_name: String) -> Result<(), String> {
     check_safe_name(&skill_name)?;
+    let before = super::changes::before_update(&skill_name)?;
     let output = run_pnpm(&["dlx", "skills", "update", &skill_name, "--global", "--yes"])
         .map_err(|e| format!("Failed to run pnpm dlx skills update: {e}"))?;
     let stdout = strip_ansi(&String::from_utf8_lossy(&output.stdout));
     // It reports a failed update on stdout and may still exit 0.
     if !output.status.success() || stdout.contains("Failed to update") {
         return Err(output_error(&output));
+    }
+    // The update itself went through; a failure to record it only costs history.
+    if let Err(e) = super::changes::after_update(&skill_name, before) {
+        eprintln!("Failed to record the content change of {skill_name}: {e}");
     }
     Ok(())
 }
