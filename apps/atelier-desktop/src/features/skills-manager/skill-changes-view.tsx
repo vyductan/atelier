@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import { ArrowUpCircle, ExternalLink, Loader2 } from "lucide-react";
 
 import { Button } from "@acme/ui/components/button";
-import { CodeBlock } from "@acme/ui/components/code-block";
 
 import type { SkillChanges, SkillUpdatePreview } from "../../lib/tauri";
 import { getSkillChanges, previewSkillUpdate } from "../../lib/tauri";
+import { DiffView } from "./diff-view";
 
 const short = (sha: string | null) => (sha ? sha.slice(0, 7) : "?");
 const day = (iso: string) => new Date(iso).toLocaleDateString();
@@ -136,15 +136,22 @@ function PendingUpdate({
           ) : null}
           {preview.data.files.map((file) => (
             <div key={file.path}>
-              <p className="mb-1 font-mono text-xs">
-                {file.path}{" "}
-                <span className="text-muted-foreground">({file.status})</span>
-              </p>
               {file.patch ? (
-                <CodeBlock language="diff">{file.patch}</CodeBlock>
+                <DiffView
+                  patch={file.patch}
+                  path={
+                    file.status === "modified"
+                      ? file.path
+                      : `${file.path} (${file.status})`
+                  }
+                />
               ) : (
                 <p className="text-xs text-muted-foreground">
-                  No text diff (binary or too large); see GitHub.
+                  <span className="font-mono font-semibold text-foreground">
+                    {file.path}
+                  </span>{" "}
+                  ({file.status}): no text diff (binary or too large); see
+                  GitHub.
                 </p>
               )}
             </div>
@@ -239,7 +246,7 @@ export function SkillChangesView({
                 <div className="border-t px-2.5 py-2">
                   {change.patch ? (
                     <>
-                      <CodeBlock language="diff">{change.patch}</CodeBlock>
+                      <DiffView patch={change.patch} />
                       {change.patchTruncated ? (
                         <p className="mt-1 text-xs text-muted-foreground">
                           Cut short: the full patch is in
