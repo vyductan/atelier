@@ -570,9 +570,21 @@ export async function checkSkillUpdates(): Promise<string[]> {
   return await invoke<string[]>("check_skill_updates");
 }
 
-export async function updateSkill(skillName: string): Promise<void> {
+/** Resolves true when the update changed the skill's files (a content change). */
+export async function updateSkill(skillName: string): Promise<boolean> {
   ensureTauri();
-  return await invoke<void>("update_skill", { skillName });
+  return await invoke<boolean>("update_skill", { skillName });
+}
+
+/** Skills with a content change from the last week whose Changes tab is unopened. */
+export async function listUnviewedSkillChanges(): Promise<string[]> {
+  ensureTauri();
+  return await invoke<string[]>("list_unviewed_skill_changes");
+}
+
+export async function markSkillChangesViewed(skillName: string): Promise<void> {
+  ensureTauri();
+  return await invoke<void>("mark_skill_changes_viewed", { skillName });
 }
 
 /** One content change of a skill: its files really differed after an update. */

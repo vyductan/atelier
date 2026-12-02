@@ -218,6 +218,7 @@ export function SkillContentDrawer({
   outdated,
   updating,
   onUpdate,
+  onChangesViewed,
   onClose,
 }: {
   skill: InstalledSkill | null;
@@ -228,6 +229,8 @@ export function SkillContentDrawer({
   /** This skill is being updated right now. */
   updating: boolean;
   onUpdate: () => void;
+  /** The owner saw this skill's content changes. */
+  onChangesViewed: () => void;
   onClose: () => void;
 }) {
   // Changes come from the skills.sh lock: plugin skills update with their plugin.
@@ -302,6 +305,7 @@ export function SkillContentDrawer({
               outdated={outdated}
               updating={updating}
               onUpdate={onUpdate}
+              onViewed={onChangesViewed}
             />
           </TabsContent>
         </Tabs>

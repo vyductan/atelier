@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   ArrowUpCircle,
   Bot,
   ChevronRight,
+  FileDiff,
   RefreshCw,
   Search,
   Server,
@@ -209,6 +210,11 @@ export function InstalledSkillsTable({
   /** The skill whose files the drawer shows. */
   const [viewing, setViewing] = useState<InstalledSkill | null>(null);
   const [drawerTab, setDrawerTab] = useState<SkillDrawerTab>("files");
+  const { markViewed } = updates;
+  const viewingName = viewing?.name;
+  const markViewingViewed = useCallback(() => {
+    if (viewingName) markViewed(viewingName);
+  }, [markViewed, viewingName]);
   // Group → expanded? Unset means the default: plugin groups start folded,
   // since one plugin can bring 40 skills; a search unfolds everything.
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(
@@ -421,6 +427,19 @@ export function InstalledSkillsTable({
                 <ArrowUpCircle className="size-3" />
               )}
               Update
+            </button>
+          ) : updates.changed.has(skill.name) ? (
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerTab("changes");
+                setViewing(skill);
+              }}
+              title="Its files changed in a recent update: see what changed"
+              className="flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-px text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-400"
+            >
+              <FileDiff className="size-3" />
+              Changed
             </button>
           ) : null}
         </div>
@@ -772,6 +791,7 @@ export function InstalledSkillsTable({
         onUpdate={() => {
           if (viewing) onUpdate([viewing.name]);
         }}
+        onChangesViewed={markViewingViewed}
         onClose={() => setViewing(null)}
       />
     </div>

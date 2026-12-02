@@ -112,6 +112,10 @@ struct ChangeRecord {
     /// "atelier" when Atelier ran the update, "outside" when it found the
     /// hash already moved.
     via: String,
+    /// The owner opened its Changes tab since; until then the list marks
+    /// the skill as changed.
+    #[serde(default)]
+    viewed: bool,
 }
 
 /// skills.sh names are file-safe, but the history folder is named after
@@ -213,6 +217,7 @@ pub(super) fn reconcile(home: &Path) -> Result<(), String> {
                         new_hash: entry.hash.clone(),
                         patch_file: None,
                         via: "outside".into(),
+                        viewed: false,
                     },
                     None,
                 )?;
@@ -274,19 +279,20 @@ pub(super) fn before_update(name: &str) -> Result<Before, String> {
 }
 
 /// Call after a successful update: records a content change when the
-/// folder hash moved, with the diff against the snapshot.
-pub(super) fn after_update(name: &str, before: Before) -> Result<(), String> {
+/// folder hash moved, with the diff against the snapshot. True when it did.
+pub(super) fn after_update(name: &str, before: Before) -> Result<bool, String> {
     let home = home()?;
     record_update(&home, name, before)
 }
 
-fn record_update(home: &Path, name: &str, before: Before) -> Result<(), String> {
+fn record_update(home: &Path, name: &str, before: Before) -> Result<bool, String> {
     let Some(after) = read_lock(home)?.remove(name) else {
-        return Ok(());
+        return Ok(false);
     };
     let mut seen = read_seen(home);
     seen.insert(name.to_string(), after.clone());
-    if let Some(old) = before.entry.filter(|old| old.hash != after.hash) {
+    let changed = before.entry.as_ref().is_some_and(|old| old.hash != after.hash);
+    if let Some(old) = before.entry.filter(|_| changed) {
         let patch = match &before.snapshot {
             Some(tmp) => Some(diff_folders(
                 &tmp.path().join("before"),
@@ -305,11 +311,58 @@ fn record_update(home: &Path, name: &str, before: Before) -> Result<(), String> 
                 new_hash: after.hash.clone(),
                 patch_file: None,
                 via: "atelier".into(),
+                viewed: false,
             },
             patch.as_deref().filter(|p| !p.is_empty()),
         )?;
     }
-    write_json(&seen_path(home), &seen)
+    write_json(&seen_path(home), &seen)?;
+    Ok(changed)
+}
+
+/// How long an unopened content change keeps its mark in the list.
+const UNVIEWED_DAYS: i64 = 7;
+
+fn unviewed(home: &Path) -> Result<Vec<String>, String> {
+    reconcile(home)?;
+    let cutoff = chrono::Utc::now() - chrono::Duration::days(UNVIEWED_DAYS);
+    let Ok(dirs) = fs::read_dir(store_dir(home).join("changes")) else {
+        return Ok(Vec::new());
+    };
+    let mut names: Vec<String> = dirs
+        .flatten()
+        .filter(|dir| {
+            read_index(&dir.path()).iter().any(|record| {
+                !record.viewed
+                    && chrono::DateTime::parse_from_rfc3339(&record.at)
+                        .is_ok_and(|at| at >= cutoff)
+            })
+        })
+        .filter_map(|dir| dir.file_name().to_str().map(str::to_string))
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+/// Skills with a content change from the last week that the owner has not
+/// opened yet. Also notices updates run outside Atelier.
+#[tauri::command]
+pub async fn list_unviewed_skill_changes() -> Result<Vec<String>, String> {
+    unviewed(&home()?)
+}
+
+#[tauri::command]
+pub async fn mark_skill_changes_viewed(skill_name: String) -> Result<(), String> {
+    check_name(&skill_name)?;
+    let dir = changes_dir(&home()?, &skill_name);
+    let mut index = read_index(&dir);
+    if index.iter().all(|record| record.viewed) {
+        return Ok(());
+    }
+    for record in &mut index {
+        record.viewed = true;
+    }
+    write_json(&dir.join("index.json"), &index)
 }
 
 fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
@@ -628,7 +681,7 @@ mod tests {
         let before = before_update("tdd").unwrap();
         fs::write(folder.join("SKILL.md"), "new line\n").unwrap();
         write_lock(&home, &[("tdd", "h2", "c2"), ("grill", "g1", "c1")]);
-        after_update("tdd", before).unwrap();
+        assert!(after_update("tdd", before).unwrap());
         let index = read_index(&changes_dir(&home, "tdd"));
         assert_eq!(index.len(), 1);
         assert_eq!(index[0].via, "atelier");
@@ -641,7 +694,7 @@ mod tests {
         // A run that only moves the commit (same folder hash) is no change.
         let before = before_update("tdd").unwrap();
         write_lock(&home, &[("tdd", "h2", "c3"), ("grill", "g1", "c1")]);
-        after_update("tdd", before).unwrap();
+        assert!(!after_update("tdd", before).unwrap());
         assert_eq!(read_index(&changes_dir(&home, "tdd")).len(), 1);
 
         // A terminal update is found on the next look, without a diff.
@@ -651,6 +704,11 @@ mod tests {
         assert_eq!(grill.len(), 1);
         assert_eq!(grill[0].via, "outside");
         assert!(grill[0].patch_file.is_none());
+
+        // Both stay marked until their Changes tab is opened.
+        assert_eq!(unviewed(&home).unwrap(), ["grill", "tdd"]);
+        tauri::async_runtime::block_on(mark_skill_changes_viewed("tdd".into())).unwrap();
+        assert_eq!(unviewed(&home).unwrap(), ["grill"]);
 
         // Only the newest five survive, patches of the dropped ones removed.
         for n in 3..10 {

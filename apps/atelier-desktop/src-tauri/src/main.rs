@@ -34,7 +34,9 @@ use features::skills::content::{get_skill_files, open_skill_path, read_skill_fil
 use features::skills::meta::get_skill_meta;
 use features::skills::plugins::{get_plugin_skills, set_plugin_enabled};
 use features::skills::updates::{check_skill_updates, update_skill};
-use features::skills::changes::{get_skill_changes, preview_skill_update};
+use features::skills::changes::{
+    get_skill_changes, list_unviewed_skill_changes, mark_skill_changes_viewed, preview_skill_update,
+};
 use features::power::{get_night_sleep, get_routine_wake, get_wake_schedule, set_night_sleep, set_wake_schedule};
 use features::services::commands::{
     get_services_order, list_services, open_services_config, read_service_log, restart_service,
@@ -116,6 +118,8 @@ fn main() {
             update_skill,
             get_skill_changes,
             preview_skill_update,
+            list_unviewed_skill_changes,
+            mark_skill_changes_viewed,
             list_services,
             start_service,
             set_service_at_login,

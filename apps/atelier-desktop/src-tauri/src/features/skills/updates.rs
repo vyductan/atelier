@@ -83,7 +83,8 @@ pub async fn check_skill_updates() -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-pub async fn update_skill(skill_name: String) -> Result<(), String> {
+/// True when the update changed the skill's files (a content change).
+pub async fn update_skill(skill_name: String) -> Result<bool, String> {
     check_safe_name(&skill_name)?;
     let before = super::changes::before_update(&skill_name)?;
     let output = run_pnpm(&["dlx", "skills", "update", &skill_name, "--global", "--yes"])
@@ -94,10 +95,13 @@ pub async fn update_skill(skill_name: String) -> Result<(), String> {
         return Err(output_error(&output));
     }
     // The update itself went through; a failure to record it only costs history.
-    if let Err(e) = super::changes::after_update(&skill_name, before) {
-        eprintln!("Failed to record the content change of {skill_name}: {e}");
+    match super::changes::after_update(&skill_name, before) {
+        Ok(changed) => Ok(changed),
+        Err(e) => {
+            eprintln!("Failed to record the content change of {skill_name}: {e}");
+            Ok(false)
+        }
     }
-    Ok(())
 }
 
 #[cfg(test)]

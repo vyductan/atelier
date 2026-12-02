@@ -176,13 +176,21 @@ export function SkillChangesView({
   outdated,
   updating,
   onUpdate,
+  onViewed,
 }: {
   name: string;
   outdated: boolean;
   updating: boolean;
   onUpdate: () => void;
+  /** Called once the history is on screen. */
+  onViewed: () => void;
 }) {
   const [history, setHistory] = useState<Loadable<SkillChanges>>(null);
+  const loaded = history !== null && "data" in history;
+
+  useEffect(() => {
+    if (loaded) onViewed();
+  }, [loaded, onViewed]);
 
   useEffect(() => {
     if (updating) return;

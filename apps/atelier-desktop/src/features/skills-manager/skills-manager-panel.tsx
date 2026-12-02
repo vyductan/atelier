@@ -57,18 +57,23 @@ export function SkillsManagerPanel() {
 
   const handleUpdate = async (skillNames: string[]) => {
     if (skillUpdates.updating || skillNames.length === 0) return;
-    const failed = await skillUpdates.update(skillNames);
+    const { failed, changed } = await skillUpdates.update(skillNames);
     const done = skillNames.length - failed.length;
+    // Name what really changed: an update run can leave a skill's files as they were.
+    const changes =
+      changed.length === 0
+        ? "no content changed"
+        : `${changed.length} changed: ${changed.join(", ")}`;
     if (failed.length === 0)
       addToast(
         skillNames.length === 1
-          ? `Updated ${skillNames[0]}`
-          : `Updated ${done} skills`,
+          ? `Updated ${skillNames[0]}${changed.length === 0 ? " (no content changed)" : ""}`
+          : `Updated ${done} skills · ${changes}`,
         "success",
       );
     else
       addToast(
-        `Updated ${done} of ${skillNames.length}; failed: ${failed.join(", ")}`,
+        `Updated ${done} of ${skillNames.length} · ${changes}; failed: ${failed.join(", ")}`,
         "error",
       );
     void fetchInstalledSkills({ quiet: true });
@@ -156,6 +161,7 @@ export function SkillsManagerPanel() {
     if (isRefreshing) return;
     lastRefresh.current = Date.now();
     setIsRefreshing(true);
+    skillUpdates.refreshChanged();
     try {
       await Promise.all([
         fetchInstalledSkills({ quiet: true }),
