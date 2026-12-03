@@ -1,5 +1,6 @@
 pub mod commands;
 mod discovery;
+mod external;
 mod favicon;
 mod health;
 mod identify;

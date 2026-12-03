@@ -8,8 +8,10 @@ import type { ServiceStatus } from "../../lib/services-client";
  *              while its process lives: there is nothing else to wait for)
  * - crashed:   launchd job loaded but its process exited with an error
  * - down:      not running
- * - unmanaged: answers, but Atelier's launchd job is not what runs it, so
- *              Stop/Restart cannot reach it (e.g. a dev server left by a closed terminal)
+ * - unmanaged: runs, but not as Atelier's launchd job: a port that answers
+ *              (a dev server left by a closed terminal), or a portless
+ *              process found by its command line (`stripe listen` started
+ *              by another agent). Stop asks before signalling it.
  */
 export type ServiceHealth =
   | "up"
@@ -54,6 +56,7 @@ export function deriveServiceHealth(status: ServiceStatus): ServiceHealth {
   if (launchd?.pid) {
     return def.port === null && def.health === null ? "up" : "starting";
   }
+  if (status.externalPid !== null) return "unmanaged";
   if (launchd?.loaded && launchd.lastExitCode) return "crashed";
   return "down";
 }

@@ -13,6 +13,7 @@ const AFTER_KILL: Duration = Duration::from_secs(2);
 /// it stops the runtime and every container in it.
 const CONTAINER_RUNTIMES: &[(&str, &str)] = &[
     ("/OrbStack.app/", "OrbStack"),
+    ("/Kiri.app/", "Kiri"),
     ("/Docker.app/", "Docker Desktop"),
     ("com.docker.", "Docker Desktop"),
     ("vpnkit", "Docker Desktop"),
@@ -141,6 +142,40 @@ pub fn stop(port: u16) -> Result<(), String> {
     Err(format!("port {} is still in use after SIGKILL (pid {})", port, pid))
 }
 
+fn alive(pid: u32) -> bool {
+    ps_field(pid, "pid").is_some()
+}
+
+fn wait_until_gone(pid: u32, timeout: Duration) -> bool {
+    let started = Instant::now();
+    while started.elapsed() < timeout {
+        if !alive(pid) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    !alive(pid)
+}
+
+/// SIGTERM one process (a portless service found by its command line),
+/// escalate to SIGKILL after a grace period. Only that process: its group is
+/// whatever shell started it, often a terminal or another agent's session.
+pub fn stop_pid(pid: u32) -> Result<(), String> {
+    if let Some(runtime) = ps_field(pid, "comm").as_deref().and_then(container_runtime) {
+        return Err(format!("pid {} belongs to {}; refusing to signal it", pid, runtime));
+    }
+    let target = KillTarget::Process(pid);
+    signal(&target, "TERM");
+    if wait_until_gone(pid, GRACE) {
+        return Ok(());
+    }
+    signal(&target, "KILL");
+    if wait_until_gone(pid, AFTER_KILL) {
+        return Ok(());
+    }
+    Err(format!("pid {} is still running after SIGKILL", pid))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,6 +205,7 @@ mod tests {
             container_runtime("/Applications/Docker.app/Contents/MacOS/com.docker.backend"),
             Some("Docker Desktop")
         );
+        assert_eq!(container_runtime("/Applications/Kiri.app/Contents/MacOS/kiri"), Some("Kiri"));
         assert_eq!(container_runtime("/opt/homebrew/bin/limactl"), Some("Lima"));
         assert_eq!(container_runtime("/opt/homebrew/bin/node"), None);
         assert_eq!(container_runtime("/usr/libexec/rapportd"), None);

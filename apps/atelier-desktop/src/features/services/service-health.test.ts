@@ -16,12 +16,14 @@ function makeStatus({
   launchd = null,
   listener = null,
   health = null,
+  externalPid = null,
 }: {
   kind?: ServiceKind;
   port?: number | null;
   launchd?: Partial<LaunchdState> | null;
   listener?: Partial<Listener> | null;
   health?: Partial<HealthResult> | null;
+  externalPid?: number | null;
 }): ServiceStatus {
   const def: ServiceDef = {
     id: "svc",
@@ -76,6 +78,8 @@ function makeStatus({
           },
     logPath: null,
     favicon: null,
+    atLogin: null,
+    externalPid,
   };
 }
 
@@ -261,6 +265,27 @@ describe("deriveServiceHealth", () => {
           }),
         ),
       ).toBe("crashed");
+    });
+
+    it("is unmanaged when its command runs outside Atelier", () => {
+      expect(
+        deriveServiceHealth(makeStatus({ port: null, externalPid: 19412 })),
+      ).toBe("unmanaged");
+      expect(
+        deriveServiceHealth(
+          makeStatus({
+            port: null,
+            launchd: { loaded: true, pid: null },
+            externalPid: 19412,
+          }),
+        ),
+      ).toBe("unmanaged");
+      // Atelier's own job wins when both run.
+      expect(
+        deriveServiceHealth(
+          makeStatus({ port: null, launchd: managed, externalPid: 19412 }),
+        ),
+      ).toBe("up");
     });
 
     it("is down when the job is not loaded and nothing answers", () => {

@@ -235,7 +235,8 @@ function ServiceRow({
   // Favicons keep their colors only while the service runs, so a gray row
   // reads as "stopped" at a glance and the logo never outshouts the dot.
   const isStopped = health === "down" || health === "crashed";
-  const pid = service.listener?.pid ?? service.launchd?.pid ?? null;
+  const pid =
+    service.listener?.pid ?? service.launchd?.pid ?? service.externalPid;
   const canControl = def.kind !== "remote";
   const isRunning = health !== "down" && health !== "crashed";
   // Opening a page that refuses connections only shows a browser error.
@@ -656,7 +657,8 @@ export function ServicesPanel() {
     for (const [id, transition] of Object.entries(transitions)) {
       const service = snapshot.data.services.find((s) => s.def.id === id);
       if (!service) continue;
-      const pid = service.listener?.pid ?? service.launchd?.pid ?? null;
+      const pid =
+        service.listener?.pid ?? service.launchd?.pid ?? service.externalPid;
       const status = transitionStatus(
         transition,
         deriveServiceHealth(service),

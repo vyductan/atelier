@@ -4,6 +4,7 @@ use std::process::Command;
 use serde::Serialize;
 
 use super::discovery::{self, Listener};
+use super::external;
 use super::favicon;
 use super::health::{self, HealthResult};
 use super::launchd::{self, LaunchdState};
@@ -24,6 +25,10 @@ pub struct ServiceStatus {
     /// Whether launchd starts it at login; None when that is not this service's choice
     /// (see `launchd::at_login`).
     pub at_login: Option<bool>,
+    /// A portless service running outside Atelier (another terminal or
+    /// agent started it): the pid whose command line and working directory
+    /// match `cmd`/`cwd`. Stop signals that process.
+    pub external_pid: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -54,7 +59,7 @@ pub async fn list_services() -> Result<ServicesSnapshot, String> {
         Err(error) => (Vec::new(), Some(error)),
     };
 
-    let (listeners, local) = tokio::task::spawn_blocking({
+    let (listeners, local, external) = tokio::task::spawn_blocking({
         let defs = defs.clone();
         move || {
             let listeners = discovery::listeners().unwrap_or_default();
@@ -69,7 +74,25 @@ pub async fn list_services() -> Result<ServicesSnapshot, String> {
                     )
                 })
                 .collect();
-            (listeners, local)
+            let candidates: Vec<&ServiceDef> = defs
+                .iter()
+                .zip(&local)
+                .filter(|(def, (launchd, _, _))| {
+                    is_portless_process(def) && launchd.as_ref().and_then(|s| s.pid).is_none()
+                })
+                .map(|(def, _)| def)
+                .collect();
+            let found = external::find_all(&candidates);
+            let external: Vec<Option<u32>> = defs
+                .iter()
+                .map(|def| {
+                    candidates
+                        .iter()
+                        .position(|candidate| candidate.id == def.id)
+                        .and_then(|index| found[index])
+                })
+                .collect();
+            (listeners, local, external)
         }
     })
     .await
@@ -119,7 +142,8 @@ pub async fn list_services() -> Result<ServicesSnapshot, String> {
         .into_iter()
         .zip(local)
         .zip(health_results)
-        .map(|((def, (launchd, log_path, at_login)), health)| ServiceStatus {
+        .zip(external)
+        .map(|(((def, (launchd, log_path, at_login)), health), external_pid)| ServiceStatus {
             listener: def
                 .port
                 .and_then(|port| listeners.iter().find(|l| l.port == port).cloned()),
@@ -129,6 +153,7 @@ pub async fn list_services() -> Result<ServicesSnapshot, String> {
             health,
             log_path,
             at_login,
+            external_pid,
         })
         .collect();
 
@@ -185,8 +210,30 @@ fn stop_any(def: &ServiceDef) -> Result<(), String> {
     match unmanaged_port(def) {
         Some(_) if def.stop_cmd.is_some() => launchd::stop(def),
         Some(port) => unmanaged::stop(port),
-        None => launchd::stop(def),
+        None => match external_pid(def) {
+            Some(pid) if def.stop_cmd.is_none() => unmanaged::stop_pid(pid),
+            _ => launchd::stop(def),
+        },
     }
+}
+
+/// A process service with no port: nothing to probe, so a copy running
+/// outside Atelier can only be found by its command line.
+fn is_portless_process(def: &ServiceDef) -> bool {
+    def.kind == ServiceKind::Process && def.port.is_none()
+}
+
+/// Pid of a portless service running outside Atelier, when Atelier's own
+/// job is not running it.
+fn external_pid(def: &ServiceDef) -> Option<u32> {
+    if !is_portless_process(def) {
+        return None;
+    }
+    let own = launchd::label_for(def).and_then(|label| launchd::state(&label).pid);
+    if own.is_some() {
+        return None;
+    }
+    external::find_all(&[def]).into_iter().next().flatten()
 }
 
 #[tauri::command]

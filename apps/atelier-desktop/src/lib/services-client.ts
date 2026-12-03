@@ -77,6 +77,11 @@ export interface ServiceStatus {
   favicon: string | null;
   /** Whether launchd starts it at login; null when that is not this service's choice. */
   atLogin: boolean | null;
+  /**
+   * A portless service running outside Atelier: the pid whose command line
+   * and working directory match `cmd`/`cwd`. Stop signals that process.
+   */
+  externalPid: number | null;
 }
 
 export interface ServicesSnapshot {
