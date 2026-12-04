@@ -13,7 +13,9 @@
 import { Separator } from "@acme/ui/components/divider";
 
 import { FullscreenPlugin } from "./fullscreen-plugin";
+import type { EditorContentIcon } from "./toolbar/content-icon-toolbar-plugin";
 import { BlockFormatToolbarPlugin } from "./toolbar/block-format-toolbar-plugin";
+import { ContentIconToolbarPlugin } from "./toolbar/content-icon-toolbar-plugin";
 import { ElementFormatToolbarPlugin } from "./toolbar/element-format-toolbar-plugin";
 import { FontBackgroundToolbarPlugin } from "./toolbar/font-background-toolbar-plugin";
 import { FontColorToolbarPlugin } from "./toolbar/font-color-toolbar-plugin";
@@ -28,13 +30,16 @@ import { ToolbarPlugin } from "./toolbar/toolbar-plugin";
 
 interface FixedToolbarPluginProperties {
   containerRef?: React.RefObject<HTMLDivElement | null>;
+  /** Host-supplied icon set; the button is absent when there is none. */
+  contentIcons?: EditorContentIcon[];
 }
 
 export function FixedToolbarPlugin({
   containerRef,
+  contentIcons,
 }: FixedToolbarPluginProperties) {
   return (
-    <div className="border-border bg-card sticky top-0 z-10 border-b p-2 shadow-sm">
+    <div className="sticky top-0 z-10 border-b border-border bg-card p-2 shadow-sm">
       <ToolbarPlugin>
         {({ blockType }) => (
           <div className="flex w-full items-start justify-between gap-2">
@@ -77,6 +82,9 @@ export function FixedToolbarPlugin({
 
               {/* Image */}
               <ImageToolbarPlugin />
+
+              {/* Icon set */}
+              {contentIcons && <ContentIconToolbarPlugin icons={contentIcons} />}
 
               {/* Table */}
               <TableToolbarPlugin />

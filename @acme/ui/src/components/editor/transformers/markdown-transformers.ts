@@ -37,13 +37,15 @@ import {
   NFM_BLOCK_COLOR_IMPORT,
   NFM_SPAN,
 } from "./markdown-nfm-colors-transformer";
-import { NFM_TABLE } from "./markdown-nfm-table-transformer";
-import { registerMarkdownTransformers } from "./markdown-transformer-registry";
 import {
+  $importedTodoIndent,
+  $rememberImportedTodo,
   NFM_RAW_BLOCK,
   NFM_RAW_INLINE,
   withTabIndentedLists,
 } from "./markdown-nfm-raw-transformer";
+import { NFM_TABLE } from "./markdown-nfm-table-transformer";
+import { registerMarkdownTransformers } from "./markdown-transformer-registry";
 
 /** `- [ ] text` / `- [x] text` ⇄ CheckBlockNode. */
 export const CHECK_BLOCK: ElementTransformer = {
@@ -53,15 +55,24 @@ export const CHECK_BLOCK: ElementTransformer = {
       return null;
     }
     const isChecked = node.getChecked();
-    return `- [${isChecked ? "x" : " "}] ${traverseChildren(node)}`;
+    // Its indent as tabs, as nested list items are written.
+    const indent = "\t".repeat(node.getIndent());
+    return `${indent}- [${isChecked ? "x" : " "}] ${traverseChildren(node)}`;
   },
-  regExp: /^-\s\[(?:\s|x)\]\s/i,
+  // A space, or the line's end: an empty to-do's trailing space is trimmed
+  // by format on save, and `- [ ]` read back as a bullet.
+  regExp: /^(\s*)-\s\[(?:\s|x)\](?:\s|$)/i,
   replace: (parentNode, _children, match) => {
     const matchText = match[0] ?? "";
+    const leading = match[1] ?? "";
     const isChecked = matchText.toLowerCase().includes("[x]");
     const node = $createCheckBlockNode(isChecked);
+    node.setIndent(
+      $importedTodoIndent(parentNode.getPreviousSibling(), leading),
+    );
     node.append(...parentNode.getChildren());
     parentNode.replace(node);
+    $rememberImportedTodo(node, leading);
   },
   type: "element",
 };

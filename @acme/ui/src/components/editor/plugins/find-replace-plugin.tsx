@@ -14,6 +14,7 @@
  * - Every match is highlighted, the current one more strongly, with the CSS
  *   Custom Highlight API — nothing is written into the document.
  */
+import type { LexicalCommand } from "lexical";
 import type { JSX } from "react";
 import {
   useCallback,
@@ -32,6 +33,7 @@ import {
   $isRangeSelection,
   $isTextNode,
   COMMAND_PRIORITY_LOW,
+  createCommand,
   KEY_MODIFIER_COMMAND,
 } from "lexical";
 import { ArrowDown, ArrowUp, Replace, X } from "lucide-react";
@@ -39,6 +41,34 @@ import { createPortal } from "react-dom";
 
 import { Button } from "@acme/ui/components/button";
 import { cn } from "@acme/ui/lib/utils";
+
+/**
+ * Opens the find bar on the given words, the first match current and in
+ * view — for a note opened from a search result. The note's text may still be
+ * loading: the first match that appears afterwards is the one brought into
+ * view.
+ */
+export const OPEN_FIND_COMMAND: LexicalCommand<string> =
+  createCommand("OPEN_FIND_COMMAND");
+
+/**
+ * Opens the find bar on `words` once mounted (and again if they change), for
+ * a page that holds no editor of its own: put it inside the <Editor>. Null or
+ * blank opens nothing.
+ */
+export function OpenFind({ words }: { words: string | null }): null {
+  const [editor] = useLexicalComposerContext();
+  useEffect(() => {
+    if (!words?.trim()) return;
+    // A frame later: the find plugin registers its command in an effect of
+    // its own, which may run after this one.
+    const frame = requestAnimationFrame(() => {
+      editor.dispatchCommand(OPEN_FIND_COMMAND, words);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [editor, words]);
+  return null;
+}
 
 interface FindReplacePluginProperties {
   isOpen?: boolean;
@@ -50,9 +80,35 @@ interface Match {
   offset: number;
 }
 
-/** Names the stylesheet styles with `::highlight(...)`. */
+/** Names the `::highlight(...)` rules below are written against. */
 const ALL_MATCHES_HIGHLIGHT = "editor-find";
 const CURRENT_MATCH_HIGHLIGHT = "editor-find-current";
+
+/*
+ * Every match in a soft yellow, the current one stronger, as Notion marks
+ * them.
+ *
+ * Injected from here rather than written in themes/editor-theme.css: the CSS
+ * parser built into Turbopack does not know the `::highlight()` pseudo-element
+ * and warned on every compile of every app importing the editor. It kept the
+ * rule, so this was only ever log noise — but the names live in this file, and
+ * so does the API the rules style, so the rules can too.
+ */
+const HIGHLIGHT_STYLES = `
+::highlight(${ALL_MATCHES_HIGHLIGHT}) { background-color: rgb(255 212 0 / 0.35); }
+::highlight(${CURRENT_MATCH_HIGHLIGHT}) { background-color: rgb(255 150 0 / 0.6); }
+`;
+const HIGHLIGHT_STYLE_ID = "acme-editor-find-highlights";
+
+/** Add the rules once per document; any number of editors share them. */
+function ensureHighlightStyles(): void {
+  if (typeof document === "undefined") return;
+  if (document.getElementById(HIGHLIGHT_STYLE_ID)) return;
+  const style = document.createElement("style");
+  style.id = HIGHLIGHT_STYLE_ID;
+  style.textContent = HIGHLIGHT_STYLES;
+  document.head.append(style);
+}
 
 /** Gap between the bar and the edges it is pinned to, in px. */
 const EDGE_GAP = 8;
@@ -185,17 +241,32 @@ export function FindReplacePlugin({
   const findInputReference = useRef<HTMLInputElement>(null);
   const barReference = useRef<HTMLDivElement>(null);
   const queryReference = useRef(query);
+  // Whether the next drawing brings the current match into view: asked for
+  // by a new query, a step or a replace — not by an edit elsewhere, which
+  // searched again and threw the page back to the match on every keystroke.
+  const revealReference = useRef(false);
+  // Opened by OPEN_FIND_COMMAND before the text it looks for has arrived:
+  // reveal the first match whenever it does, even from an edit's refresh.
+  const revealWhenFoundReference = useRef(false);
   useEffect(() => {
     queryReference.current = query;
   }, [query]);
 
-  const refresh = useCallback(() => {
-    const next = editor
-      .getEditorState()
-      .read(() => $findMatches(queryReference.current));
-    setMatches(next);
-    setCurrent((index) => Math.min(index, Math.max(0, next.length - 1)));
-  }, [editor]);
+  const refresh = useCallback(
+    (reveal: boolean) => {
+      const next = editor
+        .getEditorState()
+        .read(() => $findMatches(queryReference.current));
+      if (revealWhenFoundReference.current && next.length > 0) {
+        revealWhenFoundReference.current = false;
+        reveal = true;
+      }
+      if (reveal) revealReference.current = true;
+      setMatches(next);
+      setCurrent((index) => Math.min(index, Math.max(0, next.length - 1)));
+    },
+    [editor],
+  );
 
   // Open: from Cmd/Ctrl+F, pre-filled with a one-line selection.
   const open = useCallback(
@@ -226,7 +297,10 @@ export function FindReplacePlugin({
           KEY_MODIFIER_COMMAND,
           (event) => {
             const key = event.key.toLowerCase();
+            // With Shift it is the host's search across files (VS Code's
+            // Cmd+Shift+F / H), not the note's.
             if (!(event.metaKey || event.ctrlKey) || event.altKey) return false;
+            if (event.shiftKey) return false;
             if (key !== "f" && key !== "h") return false;
             event.preventDefault();
             open(key === "h");
@@ -234,20 +308,32 @@ export function FindReplacePlugin({
           },
           COMMAND_PRIORITY_LOW,
         ),
+        editor.registerCommand(
+          OPEN_FIND_COMMAND,
+          (words) => {
+            queryReference.current = words;
+            setQuery(words);
+            setCurrent(0);
+            revealWhenFoundReference.current = true;
+            setOpen(true);
+            return true;
+          },
+          COMMAND_PRIORITY_LOW,
+        ),
       ),
-    [editor, open],
+    [editor, open, setOpen],
   );
 
   // Search as the query changes, and again whenever the document does.
   useEffect(() => {
     if (!isOpen) return;
-    refresh();
+    refresh(true);
   }, [isOpen, query, refresh]);
 
   useEffect(() => {
     if (!isOpen) return;
     return editor.registerUpdateListener(({ dirtyElements, dirtyLeaves }) => {
-      if (dirtyElements.size > 0 || dirtyLeaves.size > 0) refresh();
+      if (dirtyElements.size > 0 || dirtyLeaves.size > 0) refresh(false);
     });
   }, [editor, isOpen, refresh]);
 
@@ -294,6 +380,7 @@ export function FindReplacePlugin({
   useEffect(() => {
     const api = highlightApi();
     if (!api) return;
+    ensureHighlightStyles();
 
     if (!isOpen || matches.length === 0) {
       api.registry.delete(ALL_MATCHES_HIGHLIGHT);
@@ -325,8 +412,11 @@ export function FindReplacePlugin({
     const active = ranges[current];
     if (active) {
       api.registry.set(CURRENT_MATCH_HIGHLIGHT, new api.Highlight(active));
-      const element = editor.getElementByKey(matches[current]!.key);
-      element?.scrollIntoView({ block: "center", behavior: "smooth" });
+      if (revealReference.current) {
+        revealReference.current = false;
+        const element = editor.getElementByKey(matches[current]!.key);
+        element?.scrollIntoView({ block: "center", behavior: "smooth" });
+      }
     } else {
       api.registry.delete(CURRENT_MATCH_HIGHLIGHT);
     }
@@ -339,6 +429,7 @@ export function FindReplacePlugin({
 
   const step = (direction: 1 | -1) => {
     if (matches.length === 0) return;
+    revealReference.current = true;
     setCurrent(
       (index) => (index + direction + matches.length) % matches.length,
     );
@@ -362,6 +453,7 @@ export function FindReplacePlugin({
   const replaceCurrent = () => {
     const match = matches[current];
     if (!match) return;
+    revealReference.current = true;
     editor.update(() => {
       const node = $getNodeByKey(match.key);
       if ($isTextNode(node))
@@ -392,7 +484,7 @@ export function FindReplacePlugin({
       data-slot="find-bar"
       role="search"
       style={{ top: position.top, right: position.right }}
-      className="bg-popover text-popover-foreground fixed z-50 w-[22rem] max-w-[calc(100vw-1rem)] rounded-xl border shadow-lg"
+      className="fixed z-50 w-[22rem] max-w-[calc(100vw-1rem)] rounded-xl border bg-popover text-popover-foreground shadow-lg"
     >
       <div className="flex items-center gap-1 py-1.5 pr-1.5 pl-3">
         <input
@@ -425,7 +517,7 @@ export function FindReplacePlugin({
         />
         <span
           data-slot="find-count"
-          className="text-muted-foreground shrink-0 px-1 text-xs tabular-nums"
+          className="shrink-0 px-1 text-xs text-muted-foreground tabular-nums"
         >
           {query
             ? `${matches.length > 0 ? current + 1 : 0} of ${matches.length}`

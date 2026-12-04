@@ -45,8 +45,14 @@ export function CheckBlockPlugin() {
         if (!block) return false;
 
         if ($isCheckBlockNode(block)) {
-          // If hitting enter at the start of empty block, Turn into Paragraph
+          // Enter on an empty to-do: indented, it moves out a level; at the
+          // margin, it turns into a plain line — as in Notion.
           if (block.getTextContentSize() === 0 && selection.isCollapsed()) {
+            if (block.getIndent() > 0) {
+              block.setIndent(block.getIndent() - 1);
+              if (event) event.preventDefault();
+              return true;
+            }
             const p = $createParagraphNode();
             block.replace(p);
             p.select();
@@ -55,7 +61,10 @@ export function CheckBlockPlugin() {
           }
 
           if (!event?.shiftKey) {
+            // The next to-do starts at this one's indent, as in Notion; it
+            // started at the margin.
             const newBlock = $createCheckBlockNode(false);
+            newBlock.setIndent(block.getIndent());
 
             if (selection.isCollapsed()) {
               const anchor = selection.anchor;
@@ -137,16 +146,16 @@ export function CheckBlockPlugin() {
           const node = anchor.getNode();
           const block = node.getTopLevelElement();
           if (!block) return false;
-          if (
-            $isCheckBlockNode(block) && // If at start, convert to paragraph
-            // If there are other blocks before, standard backspace merges.
-            // But if we are at start of content, we prefer turning into paragraph?
-            // Notion behavior: Backspace at start of empty checkblock -> turn to paragraph
-            block.getTextContentSize() === 0
-          ) {
+          // As Notion: Backspace at the start of a to-do turns it into text
+          // where it stands — its words and its indent kept.
+          const first = block.getFirstDescendant();
+          const atStart = node.is(block) || (first !== null && node.is(first));
+          if ($isCheckBlockNode(block) && atStart) {
             const p = $createParagraphNode();
+            p.setIndent(block.getIndent());
+            p.append(...block.getChildren());
             block.replace(p);
-            p.select();
+            p.selectStart();
             event.preventDefault();
             return true;
           }

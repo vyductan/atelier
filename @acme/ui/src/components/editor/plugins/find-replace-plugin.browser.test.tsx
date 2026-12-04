@@ -2,11 +2,18 @@ import type { LexicalEditor } from "lexical";
 import * as React from "react";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { render, waitFor } from "@testing-library/react";
-import { $createParagraphNode, $createTextNode, $getRoot } from "lexical";
+import {
+  $createParagraphNode,
+  $createTextNode,
+  $getRoot,
+  $getSelection,
+  $isTextNode,
+} from "lexical";
 import { afterEach, expect, test } from "vitest";
 import { userEvent } from "vitest/browser";
 
 import { Editor } from "../editor";
+import { OPEN_FIND_COMMAND, OpenFind } from "./find-replace-plugin";
 
 // Real keys and real layout: the bar opens on a shortcut, is placed by
 // measuring the editor, and steps through matches on Enter.
@@ -424,4 +431,174 @@ test("stays inside the area that actually scrolls, below a header beside it", as
   expect(contentEditable.getBoundingClientRect().top).toBeLessThan(mainTop);
   expect(bar.getBoundingClientRect().top).toBeGreaterThanOrEqual(mainTop);
   expect(bar.getBoundingClientRect().top).toBeLessThan(mainTop + 24);
+});
+
+/**
+ * With the bar open, scrolled away from the match to type somewhere else:
+ * every keystroke searched again and scrolled back to the match. Only a new
+ * query, or stepping, brings a match into view.
+ */
+test("editing elsewhere does not scroll back to the match", async () => {
+  const { live, input } = await openFind();
+  live.update(
+    () => {
+      const root = $getRoot();
+      for (let line = 0; line < 120; line++) {
+        root.append($createParagraphNode().append($createTextNode("filler")));
+      }
+      root.append($createParagraphNode().append($createTextNode("the end")));
+    },
+    { discrete: true },
+  );
+
+  await userEvent.fill(input, "Cơ hội");
+  await waitFor(() => expect(counter()).toBe("1 of 1"));
+  await new Promise((resolve) => setTimeout(resolve, 600));
+
+  globalThis.scrollTo({
+    top: document.documentElement.scrollHeight,
+    behavior: "instant",
+  });
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  const scrolled = globalThis.scrollY;
+  expect(scrolled).toBeGreaterThan(1000);
+
+  // Type at the end, where the page now is: the caret there, text in.
+  live.update(
+    () => {
+      const last = $getRoot().getLastDescendant();
+      if (!$isTextNode(last)) return;
+      last.select(last.getTextContentSize(), last.getTextContentSize());
+      $getSelection()?.insertText(" and more");
+    },
+    { discrete: true },
+  );
+  expect(document.querySelector('[data-slot="find-bar"]')).not.toBeNull();
+  await new Promise((resolve) => setTimeout(resolve, 600));
+
+  expect(globalThis.scrollY).toBe(scrolled);
+});
+
+/**
+ * Cmd+Shift+F and Cmd+Shift+H are the host's search across files (VS Code)
+ * or the browser's: the note's own bar opened under them too.
+ */
+test.each([["f"], ["h"]])(
+  "Shift with Cmd/Ctrl+%s is left to the host",
+  async (key) => {
+    let editor: LexicalEditor | null = null;
+    render(
+      <Editor autoFocus={false}>
+        <EditorRefPlugin onReady={(next) => (editor = next)} />
+      </Editor>,
+    );
+    await waitFor(() => expect(editor).not.toBeNull());
+    await userEvent.click(
+      document.querySelector<HTMLElement>('[contenteditable="true"]')!,
+    );
+
+    await userEvent.keyboard(`{Control>}{Shift>}${key}{/Shift}{/Control}`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    expect(document.querySelector('[data-slot="find-bar"]')).toBeNull();
+  },
+);
+
+/**
+ * A note opened from a search result arrives with the words that found it:
+ * the page dispatches OPEN_FIND_COMMAND and the bar opens on them, counted,
+ * the first one current.
+ */
+test("opens on OPEN_FIND_COMMAND with the words it is given", async () => {
+  let editor: LexicalEditor | null = null;
+  render(
+    <div style={{ width: 380, marginLeft: 16 }}>
+      <Editor autoFocus={false}>
+        <EditorRefPlugin onReady={(next) => (editor = next)} />
+      </Editor>
+    </div>,
+  );
+  await waitFor(() => expect(editor).not.toBeNull());
+  const live = editor as unknown as LexicalEditor;
+  live.update(
+    () => {
+      const root = $getRoot();
+      root.clear();
+      for (const line of LINES) {
+        root.append($createParagraphNode().append($createTextNode(line)));
+      }
+    },
+    { discrete: true },
+  );
+
+  live.dispatchCommand(OPEN_FIND_COMMAND, "cơ");
+
+  const input = await waitFor(() => {
+    const node = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Find in note"]',
+    );
+    expect(node).not.toBeNull();
+    return node!;
+  });
+  expect(input.value).toBe("cơ");
+  await waitFor(() => expect(counter()).toBe("1 of 3"));
+});
+
+/**
+ * The note's text loads after the page asks for the bar. The match that then
+ * appears — far down — is still the one brought into view.
+ */
+test("finds and shows words that arrive after it opened", async () => {
+  let editor: LexicalEditor | null = null;
+  render(
+    <div style={{ width: 380, marginLeft: 16 }}>
+      <Editor autoFocus={false}>
+        <EditorRefPlugin onReady={(next) => (editor = next)} />
+      </Editor>
+    </div>,
+  );
+  await waitFor(() => expect(editor).not.toBeNull());
+  const live = editor as unknown as LexicalEditor;
+
+  live.dispatchCommand(OPEN_FIND_COMMAND, "the end");
+  await waitFor(() => expect(counter()).toBe("0 of 0"));
+
+  live.update(
+    () => {
+      const root = $getRoot();
+      root.clear();
+      for (let line = 0; line < 120; line++) {
+        root.append($createParagraphNode().append($createTextNode("filler")));
+      }
+      root.append($createParagraphNode().append($createTextNode("the end")));
+    },
+    { discrete: true },
+  );
+
+  await waitFor(() => expect(counter()).toBe("1 of 1"));
+  await waitFor(() => expect(globalThis.scrollY).toBeGreaterThan(1000));
+});
+
+/**
+ * What a page puts inside its <Editor> to open the bar on given words — it
+ * holds no editor of its own to dispatch OPEN_FIND_COMMAND with.
+ */
+test("OpenFind opens the bar on its words when mounted", async () => {
+  render(
+    <div style={{ width: 380, marginLeft: 16 }}>
+      <Editor autoFocus={false} format="markdown" value={LINES.join("\n\n")}>
+        <OpenFind words="cơ hội" />
+      </Editor>
+    </div>,
+  );
+
+  const input = await waitFor(() => {
+    const node = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Find in note"]',
+    );
+    expect(node).not.toBeNull();
+    return node!;
+  });
+  expect(input.value).toBe("cơ hội");
+  await waitFor(() => expect(counter()).toBe("1 of 1"));
 });

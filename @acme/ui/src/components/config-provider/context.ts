@@ -78,12 +78,7 @@ type ButtonTypeConfig =
   | "reset"
   | "button";
 type ButtonVariantConfig =
-  | "solid"
-  | "outlined"
-  | "dashed"
-  | "filled"
-  | "link"
-  | "text";
+  "solid" | "outlined" | "dashed" | "filled" | "link" | "text";
 type ButtonColorConfig =
   | "default"
   | "primary"
@@ -110,10 +105,7 @@ type ButtonColorConfig =
   | "rose";
 type ButtonSizeConfig = "small" | "middle" | "large";
 type DatePickerCaptionLayout =
-  | "label"
-  | "dropdown"
-  | "dropdown-months"
-  | "dropdown-years";
+  "label" | "dropdown" | "dropdown-months" | "dropdown-years";
 type FormLayoutConfig = "horizontal" | "vertical";
 type FormLabelAlignConfig = "left" | "right";
 type TagVariantConfig = "filled" | "solid" | "outlined";
@@ -288,6 +280,14 @@ export interface WaveConfig {
   showEffect?: ShowWaveEffect;
 }
 
+export interface EditorConfig {
+  /**
+   * The colors the rich-text editor offers: any ("free", the default) or
+   * Notion's ("notion"), which markdown and Notion sync keep.
+   */
+  colorPalette?: "free" | "notion";
+}
+
 export interface ConfigComponentProps {
   avatar?: ComponentStyleConfig;
   checkbox?: ComponentStyleConfig;
@@ -354,6 +354,7 @@ export interface ConfigComponentProps {
   // dropdown?: ComponentStyleConfig;
   // flex?: FlexConfig;
   wave?: WaveConfig;
+  editor?: EditorConfig;
 }
 
 export interface ConfigConsumerProps extends ConfigComponentProps {

@@ -17,3 +17,4 @@ export type {
 } from "./plugins/page-link-hover-card-plugin";
 export * from "./utils/lexical-converter";
 export { EditorErrorBoundary } from "./components/editor-error-boundary";
+export type { EditorContentIcon } from "./plugins/toolbar/content-icon-toolbar-plugin";

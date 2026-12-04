@@ -20,8 +20,10 @@ import { $generateHtmlFromNodes, $generateNodesFromDOM } from "@lexical/html";
 import { $isListItemNode, $isListNode } from "@lexical/list";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import {
+  $createRangeSelection,
   $getSelection,
   $isElementNode,
+  $isParagraphNode,
   $isRangeSelection,
   $isRootOrShadowRoot,
   $isTextNode,
@@ -178,6 +180,24 @@ function $isAtBlockEnd(point: PointType, block: LexicalNode): boolean {
     point.type === "element" &&
     point.offset === parent.getChildrenSize()
   );
+}
+
+/**
+ * A selection over the whole of `block`, for serializing it, the editor's
+ * own selection untouched. `select()` on an element puts a collapsed caret at
+ * its end: only the last run of a line was copied ("minor_unit" alone, not
+ * the words before it), and the caret was left at the end of the line.
+ */
+function $wholeBlockSelection(block: LexicalNode): RangeSelection {
+  const range = $createRangeSelection();
+  if ($isElementNode(block)) {
+    range.anchor.set(block.getKey(), 0, "element");
+    range.focus.set(block.getKey(), block.getChildrenSize(), "element");
+  } else if ($isTextNode(block)) {
+    range.anchor.set(block.getKey(), 0, "text");
+    range.focus.set(block.getKey(), block.getTextContentSize(), "text");
+  }
+  return range;
 }
 
 /** Whether a point is at the very start of its block, before any of its text. */
@@ -427,13 +447,8 @@ export function BlockCopyPastePlugin(): null {
 
         event.preventDefault();
         editor.update(() => {
-          // Select the block to generate HTML for it
-          if ($isElementNode(block) || $isTextNode(block)) {
-            // We know it is ElementNode or TextNode which have select()
-            (block as ElementNode).select();
-          }
-
-          const selectionToSerialize = $getSelection();
+          // The whole block, the caret left where it is.
+          const selectionToSerialize = $wholeBlockSelection(block);
           let text = block.getTextContent();
           let html = $generateHtmlFromNodes(editor, selectionToSerialize);
 
@@ -452,23 +467,6 @@ export function BlockCopyPastePlugin(): null {
             const wrappedHtml = `<div ${BLOCK_COPY_ATTRIBUTE}="true">${html}</div>`;
             event.clipboardData.setData("text/html", wrappedHtml);
             event.clipboardData.setData("text/plain", text);
-          }
-
-          // Restore cursor position if possible
-          if ($isRangeSelection(selection)) {
-            const originalAnchor = selection.anchor;
-            const originalFocus = selection.focus;
-
-            selection.anchor.set(
-              originalAnchor.key,
-              originalAnchor.offset,
-              originalAnchor.type,
-            );
-            selection.focus.set(
-              originalFocus.key,
-              originalFocus.offset,
-              originalFocus.type,
-            );
           }
         });
         return true;
@@ -573,11 +571,7 @@ export function BlockCopyPastePlugin(): null {
 
         event.preventDefault();
         editor.update(() => {
-          if ($isElementNode(block) || $isTextNode(block)) {
-            (block as ElementNode).select();
-          }
-
-          const selectionToSerialize = $getSelection();
+          const selectionToSerialize = $wholeBlockSelection(block);
           let text = block.getTextContent();
           let html = $generateHtmlFromNodes(editor, selectionToSerialize);
 
@@ -669,8 +663,32 @@ export function BlockCopyPastePlugin(): null {
           const document = parser.parseFromString(html, "text/html");
           const nodes = $generateNodesFromDOM(editor, document);
 
-          // Insert after current block
+          // An empty line is taken by what is pasted on it, as in Notion: a
+          // plain line's text goes into it (an empty to-do stays a to-do),
+          // any other block takes its place.
           let lastNode: LexicalNode = block;
+          const [first] = nodes;
+          if (
+            $isElementNode(block) &&
+            block.isEmpty() &&
+            !$isListItemNode(block) &&
+            first !== undefined
+          ) {
+            if ($isParagraphNode(first) && !$isParagraphNode(block)) {
+              block.append(...first.getChildren());
+              nodes.shift();
+              if (nodes.length === 0) {
+                block.selectEnd();
+                return;
+              }
+            } else {
+              block.replace(first);
+              lastNode = first;
+              nodes.shift();
+            }
+          }
+
+          // Insert after current block
           for (const node of nodes) {
             lastNode.insertAfter(node);
             lastNode = node;

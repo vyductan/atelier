@@ -64,13 +64,21 @@ const BLOCK_TAGS = new Set([
   "UL",
 ]);
 
+// Classes a node is read back by (importDOM): without them a to-do copied
+// by its line pasted back as plain text, its checkbox gone.
+const READ_BACK_CLASSES = new Set(["check-block", "check-block-checked"]);
+
 /** The copied HTML, without what only made sense inside the editor. */
 export function cleanCopiedHtml(html: string): string {
   const doc = new DOMParser().parseFromString(html, "text/html");
   const { body } = doc;
 
   for (const element of body.querySelectorAll<HTMLElement>("*")) {
-    element.removeAttribute("class");
+    const kept = [...element.classList].filter((name) =>
+      READ_BACK_CLASSES.has(name),
+    );
+    if (kept.length > 0) element.className = kept.join(" ");
+    else element.removeAttribute("class");
     const style = element.getAttribute("style");
     if (style !== null) {
       element.style.removeProperty("white-space");
@@ -112,6 +120,9 @@ export function cleanCopiedHtml(html: string): string {
   }
   body.normalize();
 
+  toTaskLists(doc);
+  cellListsAsText(doc);
+
   // A quote's text in a paragraph, as markdown renders it.
   for (const quote of body.querySelectorAll("blockquote")) {
     const inline = [...quote.childNodes].every(
@@ -126,6 +137,86 @@ export function cleanCopiedHtml(html: string): string {
   }
 
   return body.innerHTML;
+}
+
+/**
+ * To-dos as task list items — `<ul><li><input type="checkbox">` — the form
+ * Notion and GitHub read as to-dos; the editor's own `<div class="check-block">`
+ * pasted into Notion as plain text. One after another, they share a list. The
+ * class stays: the editor reads its to-dos back by it.
+ */
+function toTaskLists(doc: Document) {
+  for (const todo of [...doc.body.querySelectorAll("div.check-block")]) {
+    const item = doc.createElement("li");
+    for (const { name, value } of todo.attributes) {
+      item.setAttribute(name, value);
+    }
+    const box = doc.createElement("input");
+    box.type = "checkbox";
+    if (todo.classList.contains("check-block-checked")) {
+      box.setAttribute("checked", "");
+    }
+    item.append(box, ...todo.childNodes);
+
+    const before = todo.previousElementSibling;
+    if (before?.tagName === "UL" && before.hasAttribute("data-task-list")) {
+      before.append(item);
+      todo.remove();
+    } else {
+      const list = doc.createElement("ul");
+      list.dataset.taskList = "true";
+      list.append(item);
+      todo.replaceWith(list);
+    }
+  }
+  for (const list of doc.body.querySelectorAll("ul[data-task-list]")) {
+    list.removeAttribute("data-task-list");
+  }
+}
+
+/**
+ * Lists in table cells as lines of text — `• a<br>• b`, `1. a<br>2. b` — the
+ * way Notion writes a list in a cell (and this editor's markdown does): a
+ * simple table in Notion holds no lists, and a <ul> in a cell went in as
+ * text indented one way or another, cell by cell. A nested item is indented
+ * by non-breaking spaces under its item.
+ */
+function cellListsAsText(doc: Document) {
+  const lists = [...doc.body.querySelectorAll("td, th")].flatMap((cell) =>
+    [...cell.querySelectorAll(":scope ul, :scope ol")].filter(
+      (list) => list.parentElement?.closest("ul, ol, td, th") === cell,
+    ),
+  );
+  for (const list of lists) {
+    const lines: Node[][] = [];
+    const walk = (current: Element, depth: number) => {
+      let number = Number(current.getAttribute("start") ?? 1);
+      for (const item of current.children) {
+        if (item.tagName !== "LI") continue;
+        const own = [...item.childNodes].filter(
+          (child) =>
+            !(child instanceof Element && /^(UL|OL)$/.test(child.tagName)),
+        );
+        if (own.some((child) => child.textContent?.trim())) {
+          const marker = current.tagName === "OL" ? `${number++}. ` : "• ";
+          lines.push([
+            doc.createTextNode("\u00A0".repeat(depth * 4) + marker),
+            ...own,
+          ]);
+        }
+        for (const nested of item.querySelectorAll(
+          ":scope > ul, :scope > ol",
+        )) {
+          walk(nested, depth + 1);
+        }
+      }
+    };
+    walk(list, 0);
+    const replacement = lines.flatMap((line, index) =>
+      index === 0 ? line : [doc.createElement("br"), ...line],
+    );
+    list.replaceWith(...replacement);
+  }
 }
 
 /**
