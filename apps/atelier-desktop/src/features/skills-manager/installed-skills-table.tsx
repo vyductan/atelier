@@ -14,16 +14,15 @@ import {
 import { Input } from "@acme/ui/components/input";
 
 import type { InstalledSkill, SkillUsageReport } from "../../lib/skills-client";
-import type { SkillMeta } from "../../lib/tauri";
+import type { PluginAgent, SkillMeta } from "../../lib/tauri";
+import type { SkillDrawerTab } from "./skill-content-drawer";
 import type { SkillSort } from "./skill-usage";
 import type { SkillUpdates } from "./use-skill-updates";
 import {
   countDisabledPlugins,
   groupPlugin,
-  PLUGIN_AGENT,
   withDisabledPlugins,
 } from "./plugin-groups";
-import type { SkillDrawerTab } from "./skill-content-drawer";
 import { SkillContentDrawer } from "./skill-content-drawer";
 import {
   describeUsage,
@@ -93,9 +92,17 @@ function cellState(skill: InstalledSkill, column: string): boolean | null {
   return state === undefined ? null : state === "on";
 }
 
+function pluginAgentName(agent: PluginAgent): string {
+  return agent === "antigravity" ? "Antigravity" : "Claude Code";
+}
+
 function cellUnavailableReason(skill: InstalledSkill, column: string): string {
-  if (skill.plugin)
-    return `Plugins are Claude Code only: ${skill.plugin.plugin} is switched on its group header.`;
+  if (skill.plugin) {
+    if (skill.plugin.readOnly) {
+      return `Built into ${pluginAgentName(skill.plugin.agent)} (read-only).`;
+    }
+    return `${pluginAgentName(skill.plugin.agent)} plugin: ${skill.plugin.plugin} is switched on its group header.`;
+  }
   if (column === ALL)
     return "Not managed by skills.sh: turn it off in its agent's column.";
   if (skill.disabled) return "Off for every agent.";
@@ -133,8 +140,12 @@ function describePluginItem(
   if (plugin.kind === "skill") return `Skill · ${plugin.invokeName}`;
   if (plugin.kind === "agent")
     return `Subagent · subagent_type ${plugin.invokeName}`;
-  if (plugin.kind === "mcp")
-    return `MCP server · tools mcp__plugin_${plugin.plugin}_${plugin.invokeName.split(":")[1]}__*`;
+  if (plugin.kind === "mcp") {
+    const serverName = plugin.invokeName.split(":")[1] ?? plugin.invokeName;
+    return plugin.agent === "antigravity"
+      ? `MCP server · ${serverName}`
+      : `MCP server · tools mcp__plugin_${plugin.plugin}_${serverName}__*`;
+  }
   return `Hook on ${plugin.invokeName.split(":")[1]} · runs while the plugin is on`;
 }
 
@@ -159,9 +170,10 @@ interface InstalledSkillsTableProps {
   ) => void;
   uninstallingSkillName: string | null;
   onUninstall: (skillName: string) => void;
-  /** Turns a whole Claude Code plugin on or off; `groupKey` spins that header. */
+  /** Turns a whole plugin on or off; `groupKey` spins that header. */
   onSetPluginEnabled: (
     pluginId: string,
+    agent: PluginAgent,
     enabled: boolean,
     groupKey: string,
   ) => void;
@@ -231,6 +243,7 @@ export function InstalledSkillsTable({
 
   const filteredGroups = useMemo(() => {
     const needle = query.trim().toLowerCase();
+    const cleanNeedle = needle.replace(/^\/+/, "");
     if (!needle && !unusedOnly) return visibleGroups;
     return visibleGroups
       .map(
@@ -241,7 +254,7 @@ export function InstalledSkillsTable({
               (skill) =>
                 (!unusedOnly ||
                   (isCounted(skill) && !usageIndex.has(usageKey(skill)))) &&
-                (skill.name.toLowerCase().includes(needle) ||
+                (skill.name.toLowerCase().includes(cleanNeedle) ||
                   sourceLabel(skill).toLowerCase().includes(needle) ||
                   (meta[skill.path]?.description ?? "")
                     .toLowerCase()
@@ -462,12 +475,16 @@ export function InstalledSkillsTable({
         </span>
 
         {columns.map((column) => {
-          if (skill.plugin && column.id === PLUGIN_AGENT)
+          if (skill.plugin && column.id === skill.plugin.agent)
             return (
               <span
                 key={column.id}
                 className="flex justify-center opacity-50"
-                title={`Follows the ${skill.plugin.plugin} plugin (${skill.plugin.enabled ? "on" : "off"}); switch it on the group header`}
+                title={
+                  skill.plugin.readOnly
+                    ? `Built into ${pluginAgentName(skill.plugin.agent)} (always on)`
+                    : `Follows the ${skill.plugin.plugin} plugin (${skill.plugin.enabled ? "on" : "off"}); switch it on the group header`
+                }
               >
                 <SwitchTrack on={skill.plugin.enabled} />
               </span>
@@ -563,7 +580,9 @@ export function InstalledSkillsTable({
           ) : null}
           {plugin ? (
             <span className="shrink-0 rounded-full bg-muted px-1.5 text-[10px] font-medium tracking-wide uppercase">
-              plugin{plugin.enabled ? "" : " · off"}
+              {plugin.readOnly
+                ? "built-in"
+                : `plugin${plugin.enabled ? "" : " · off"}`}
             </span>
           ) : null}
           <span className="shrink-0 text-muted-foreground/70 tabular-nums">
@@ -601,9 +620,20 @@ export function InstalledSkillsTable({
           );
         })()}
         {columns.map((column) => {
-          const plugin =
-            column.id === PLUGIN_AGENT ? groupPlugin(skills) : null;
+          const groupP = groupPlugin(skills);
+          const plugin = groupP && column.id === groupP.agent ? groupP : null;
           if (plugin) {
+            if (plugin.readOnly) {
+              return (
+                <span
+                  key={column.id}
+                  className="flex justify-center opacity-50"
+                  title={`Built into ${pluginAgentName(plugin.agent)} (read-only)`}
+                >
+                  <SwitchTrack on />
+                </span>
+              );
+            }
             const groupKey = `${group}:${column.id}`;
             return (
               <div key={column.id}>
@@ -613,7 +643,12 @@ export function InstalledSkillsTable({
                   label: `${plugin.id} plugin for ${column.name}`,
                   title: `${plugin.enabled ? "Disable" : "Enable"} the ${plugin.id} plugin (skills, commands, hooks and MCP servers); sessions already open keep it until they reload`,
                   onToggle: () =>
-                    onSetPluginEnabled(plugin.id, !plugin.enabled, groupKey),
+                    onSetPluginEnabled(
+                      plugin.id,
+                      plugin.agent,
+                      !plugin.enabled,
+                      groupKey,
+                    ),
                 })}
               </div>
             );
@@ -740,7 +775,7 @@ export function InstalledSkillsTable({
             type="button"
             aria-pressed={showDisabledPlugins}
             onClick={() => setShowDisabledPlugins((value) => !value)}
-            title="Show the skills of Claude Code plugins that are switched off, to turn them back on"
+            title="Show the skills of plugins that are switched off, to turn them back on"
             className={`rounded-md border px-2 py-0.5 text-xs ${showDisabledPlugins ? "border-primary/40 bg-primary/10 text-foreground" : "text-muted-foreground hover:text-foreground"}`}
           >
             Disabled plugins ({disabledPlugins})

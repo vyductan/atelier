@@ -1,4 +1,4 @@
-import type { PluginSkill } from "./tauri";
+import type { PluginAgent, PluginSkill } from "./tauri";
 import {
   disableSkillForAgent as disableSkillForAgentTauri,
   disableSkill as disableSkillTauri,
@@ -65,10 +65,17 @@ export interface InstalledSkill {
   inStore: boolean;
   /** agent id → "on" | "off"; a missing agent has no entry for this skill. */
   agentStates: Record<string, "on" | "off">;
-  /** Set when a Claude Code plugin ships it: read-only, owned by the plugin manager. */
+  /** Set when a Claude Code or Antigravity plugin ships it: read-only, owned by the plugin manager. */
   plugin?: Pick<
     PluginSkill,
-    "plugin" | "marketplace" | "kind" | "invokeName" | "enabled" | "detail"
+    | "agent"
+    | "plugin"
+    | "marketplace"
+    | "kind"
+    | "invokeName"
+    | "enabled"
+    | "readOnly"
+    | "detail"
   >;
 }
 
@@ -77,18 +84,20 @@ function fromPlugin(skill: PluginSkill): InstalledSkill {
     name: skill.name,
     path: skill.path,
     scope: "global",
-    agents: ["claude-code"],
+    agents: [skill.agent],
     source: `${skill.plugin}@${skill.marketplace}`,
     installedAt: skill.installedAt ?? undefined,
     updatedAt: skill.updatedAt ?? undefined,
     inStore: false,
     agentStates: {},
     plugin: {
+      agent: skill.agent,
       plugin: skill.plugin,
       marketplace: skill.marketplace,
       kind: skill.kind,
       invokeName: skill.invokeName,
       enabled: skill.enabled,
+      readOnly: skill.readOnly,
       detail: skill.detail,
     },
   };
@@ -205,9 +214,13 @@ export const skillsClient = {
     }
   },
 
-  async setPluginEnabled(pluginId: string, enabled: boolean): Promise<void> {
+  async setPluginEnabled(
+    pluginId: string,
+    enabled: boolean,
+    agent: PluginAgent = "claude-code",
+  ): Promise<void> {
     try {
-      await setPluginEnabledTauri(pluginId, enabled);
+      await setPluginEnabledTauri(pluginId, enabled, agent);
     } catch (error) {
       throw new Error(
         `Failed to ${enabled ? "enable" : "disable"} ${pluginId}: ${error instanceof Error ? error.message : String(error)}`,

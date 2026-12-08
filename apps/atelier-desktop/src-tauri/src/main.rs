@@ -33,6 +33,7 @@ use features::skills::agent_toggle::{get_skill_agent_states, set_skill_for_agent
 use features::skills::content::{get_skill_files, open_skill_path, read_skill_file};
 use features::skills::meta::get_skill_meta;
 use features::skills::plugins::{get_plugin_skills, set_plugin_enabled};
+use features::skills::symlinks::{get_skill_symlinks, reveal_skill_symlink};
 use features::skills::updates::{check_skill_updates, update_skill};
 use features::skills::changes::{
     get_skill_changes, list_unviewed_skill_changes, mark_skill_changes_viewed, preview_skill_update,
@@ -119,6 +120,8 @@ fn main() {
             get_skill_files,
             read_skill_file,
             open_skill_path,
+            get_skill_symlinks,
+            reveal_skill_symlink,
             set_plugin_enabled,
             disable_skill,
             enable_skill,

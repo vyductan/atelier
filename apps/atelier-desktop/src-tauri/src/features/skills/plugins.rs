@@ -1,16 +1,16 @@
-//! Skills and slash commands that Claude Code plugins bring along.
+//! Skills and slash commands that Claude Code and Antigravity plugins bring along.
 //!
-//! skills.sh never sees these: a plugin lives in
-//! `~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/`, recorded in
-//! `~/.claude/plugins/installed_plugins.json`, and is switched on or off as a
-//! whole by `enabledPlugins` in `~/.claude/settings.json`. Inside, each
-//! `skills/<name>/SKILL.md` is a skill and each `commands/<name>.md` a slash
-//! command; Claude Code invokes both as `<plugin>:<name>`. A plugin can also
-//! bring subagents (`agents/<name>.md`), MCP servers (`.mcp.json` or
-//! `mcpServers` in its manifest) and hooks (`hooks/hooks.json` or `hooks`).
+//! - Claude Code: a plugin lives in
+//!   `~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/`, recorded in
+//!   `~/.claude/plugins/installed_plugins.json`, and is switched on or off as a
+//!   whole by `enabledPlugins` in `~/.claude/settings.json`.
+//! - Antigravity: a plugin lives in `~/.gemini/config/plugins/<plugin>/`,
+//!   switched on or off by `plugins.<plugin>.enabled` in
+//!   `~/.gemini/config/config.json`.
 //!
-//! Read-only: Atelier lists them, the plugin manager owns them.
+//! Read-only except the whole-plugin switch, which delegates to the agent's CLI.
 
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -20,17 +20,21 @@ use serde_json::Value;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginSkill {
+    /// Which agent owns this plugin: `"claude-code"` or `"antigravity"`.
+    pub agent: String,
     /// Bare name, as in the folder or file.
     pub name: String,
-    /// `<plugin>:<name>`, the key Claude Code invokes it by.
+    /// `<plugin>:<name>` for Claude Code, bare `<name>` for Antigravity skills/commands.
     pub invoke_name: String,
     pub plugin: String,
     pub marketplace: String,
     /// "skill", "command", "agent", "mcp" or "hook".
     pub kind: String,
     pub path: String,
-    /// Whether `enabledPlugins` turns the plugin on.
+    /// Whether the plugin is currently enabled.
     pub enabled: bool,
+    /// True for built-in skills shipped by the agent itself (cannot be toggled off).
+    pub read_only: bool,
     /// One-line summary for kinds without a Markdown description:
     /// an MCP server's URL or command, a hook's commands.
     pub detail: Option<String>,
@@ -54,11 +58,13 @@ fn entries(dir: &Path, keep: impl Fn(&Path) -> Option<(String, PathBuf)>) -> Vec
     found
 }
 
-/// `${CLAUDE_PLUGIN_ROOT}/x` reads as `x`; the plugin is already named by the group.
+/// `${CLAUDE_PLUGIN_ROOT}/x` / `${PLUGIN_ROOT}/x` reads as `x`; the plugin is already named by the group.
 fn short_command(command: &str) -> String {
     command
         .replace("\"${CLAUDE_PLUGIN_ROOT}/", "\"")
         .replace("${CLAUDE_PLUGIN_ROOT}/", "")
+        .replace("\"${PLUGIN_ROOT}/", "\"")
+        .replace("${PLUGIN_ROOT}/", "")
 }
 
 /// A manifest field that is either inline JSON or a path (relative to the
@@ -77,13 +83,9 @@ fn inline_or_file(root: &Path, manifest: &Value, field: &str, default_file: &str
     }
 }
 
-/// (server name, "http · url" / "stdio · command args").
-fn mcp_servers(root: &Path, manifest: &Value) -> Vec<(String, PathBuf, String)> {
-    let Some((json, path)) = inline_or_file(root, manifest, "mcpServers", ".mcp.json") else {
-        return Vec::new();
-    };
-    // `.mcp.json` may wrap its servers in `mcpServers` or list them bare.
-    let servers = json.get("mcpServers").unwrap_or(&json);
+fn format_mcp_servers(json: &Value, path: &Path) -> Vec<(String, PathBuf, String)> {
+    // `.mcp.json` / `mcp.json` may wrap its servers in `mcpServers` or list them bare.
+    let servers = json.get("mcpServers").unwrap_or(json);
     let Some(servers) = servers.as_object() else { return Vec::new() };
     servers
         .iter()
@@ -104,9 +106,56 @@ fn mcp_servers(root: &Path, manifest: &Value) -> Vec<(String, PathBuf, String)> 
                     .join(" ");
                 format!("stdio · {}", short_command(&line))
             };
-            Some((name.clone(), path.clone(), detail))
+            Some((name.clone(), path.to_path_buf(), detail))
         })
         .collect()
+}
+
+/// (server name, "http · url" / "stdio · command args").
+fn mcp_servers(root: &Path, manifest: &Value) -> Vec<(String, PathBuf, String)> {
+    let Some((json, path)) = inline_or_file(root, manifest, "mcpServers", ".mcp.json") else {
+        return Vec::new();
+    };
+    format_mcp_servers(&json, &path)
+}
+
+fn push_hook_group(group: &Value, out: &mut Vec<String>) {
+    if let Some(cmd) = group.get("command").and_then(Value::as_str) {
+        out.push(short_command(cmd));
+        return;
+    }
+    let matcher = group
+        .get("matcher")
+        .and_then(Value::as_str)
+        .filter(|m| !m.is_empty() && *m != "*");
+    if let Some(items) = group.get("hooks").and_then(Value::as_array) {
+        for hook in items {
+            let Some(what) = hook
+                .get("command")
+                .and_then(Value::as_str)
+                .map(short_command)
+                .or_else(|| hook.get("type").and_then(Value::as_str).map(str::to_string))
+            else {
+                continue;
+            };
+            out.push(match matcher {
+                Some(m) => format!("[{m}] {what}"),
+                None => what,
+            });
+        }
+    } else if let Some(kind) = group.get("type").and_then(Value::as_str) {
+        out.push(kind.to_string());
+    }
+}
+
+fn collect_hook_event_map(events: &serde_json::Map<String, Value>, by_event: &mut BTreeMap<String, Vec<String>>) {
+    for (event, groups) in events {
+        let Some(arr) = groups.as_array() else { continue };
+        let entry = by_event.entry(event.clone()).or_default();
+        for group in arr {
+            push_hook_group(group, entry);
+        }
+    }
 }
 
 /// One entry per hook event, its commands joined (with the matcher, if any).
@@ -117,36 +166,12 @@ fn hook_events(root: &Path, manifest: &Value) -> Vec<(String, PathBuf, String)> 
     // `hooks.json` wraps events in `hooks`; an inline manifest field is the map itself.
     let events = json.get("hooks").filter(|h| h.is_object()).unwrap_or(&json);
     let Some(events) = events.as_object() else { return Vec::new() };
-    events
-        .iter()
-        .filter_map(|(event, groups)| {
-            let lines: Vec<String> = groups
-                .as_array()?
-                .iter()
-                .flat_map(|group| {
-                    let matcher = group
-                        .get("matcher")
-                        .and_then(Value::as_str)
-                        .filter(|m| !m.is_empty() && *m != "*");
-                    group
-                        .get("hooks")
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(move |hook| {
-                            let what = hook
-                                .get("command")
-                                .and_then(Value::as_str)
-                                .map(short_command)
-                                .or_else(|| hook.get("type").and_then(Value::as_str).map(str::to_string))?;
-                            Some(match matcher {
-                                Some(m) => format!("[{m}] {what}"),
-                                None => what,
-                            })
-                        })
-                })
-                .collect();
-            (!lines.is_empty()).then(|| (event.clone(), path.clone(), lines.join(" · ")))
+    let mut by_event = BTreeMap::new();
+    collect_hook_event_map(events, &mut by_event);
+    by_event
+        .into_iter()
+        .filter_map(|(event, lines)| {
+            (!lines.is_empty()).then(|| (event, path.clone(), lines.join(" · ")))
         })
         .collect()
 }
@@ -209,6 +234,7 @@ pub fn scan(claude_dir: &Path) -> Vec<PluginSkill> {
 
         let mut push = |kind: &str, name: String, path: PathBuf, detail: Option<String>| {
             skills.push(PluginSkill {
+                agent: "claude-code".to_string(),
                 invoke_name: format!("{plugin}:{name}"),
                 name,
                 plugin: plugin.to_string(),
@@ -216,6 +242,7 @@ pub fn scan(claude_dir: &Path) -> Vec<PluginSkill> {
                 kind: kind.to_string(),
                 path: path.to_string_lossy().into_owned(),
                 enabled: is_enabled,
+                read_only: false,
                 detail,
                 installed_at: text("installedAt"),
                 updated_at: text("lastUpdated"),
@@ -234,6 +261,234 @@ pub fn scan(claude_dir: &Path) -> Vec<PluginSkill> {
         }
     }
     skills
+}
+
+fn skill_front_matter_name(manifest: &Path) -> Option<String> {
+    let text = fs::read_to_string(manifest).ok()?;
+    let text = text.trim_start_matches('\u{feff}');
+    let rest = text.strip_prefix("---")?;
+    let end = rest.find("\n---")?;
+    let serde_yaml::Value::Mapping(map) = serde_yaml::from_str::<serde_yaml::Value>(&rest[..end]).ok()? else {
+        return None;
+    };
+    map.get("name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Scans `<plugin>/skills/<entry>/SKILL.md` for Antigravity plugins, using the
+/// front-matter `name` and deduplicating wrapper directories (e.g.
+/// `vyductan-cmd-mop` vs `mop`) by preferring the folder whose name matches.
+fn antigravity_skills(dir: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(read) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<PathBuf> = read
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    dirs.sort();
+
+    let mut chosen: BTreeMap<String, (bool, PathBuf)> = BTreeMap::new();
+    for entry_dir in dirs {
+        let manifest = entry_dir.join("SKILL.md");
+        if !manifest.is_file() {
+            continue;
+        }
+        let Some(folder_name) = entry_dir.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if folder_name.starts_with('.') {
+            continue;
+        }
+        let name = skill_front_matter_name(&manifest).unwrap_or_else(|| folder_name.to_string());
+        let exact = folder_name == name;
+        match chosen.get(&name) {
+            Some((prev_exact, _)) if *prev_exact || !exact => {}
+            _ => {
+                chosen.insert(name, (exact, manifest));
+            }
+        }
+    }
+
+    chosen
+        .into_iter()
+        .map(|(name, (_, path))| (name, path))
+        .collect()
+}
+
+fn antigravity_mcp_servers(root: &Path) -> Vec<(String, PathBuf, String)> {
+    for rel in ["mcp.json", "mcp_config.json", ".mcp.json"] {
+        let path = root.join(rel);
+        if let Some(json) = read_json(&path) {
+            return format_mcp_servers(&json, &path);
+        }
+    }
+    Vec::new()
+}
+
+fn antigravity_hook_events(root: &Path) -> Vec<(String, PathBuf, String)> {
+    for rel in ["hooks.json", "hooks/hooks.json"] {
+        let path = root.join(rel);
+        let Some(json) = read_json(&path) else {
+            continue;
+        };
+        let Some(root_obj) = json.as_object() else {
+            return Vec::new();
+        };
+        let mut by_event = BTreeMap::new();
+        if let Some(inner) = json.get("hooks").and_then(Value::as_object) {
+            collect_hook_event_map(inner, &mut by_event);
+        } else {
+            for (key, value) in root_obj {
+                if value.is_array() {
+                    let mut single = serde_json::Map::new();
+                    single.insert(key.clone(), value.clone());
+                    collect_hook_event_map(&single, &mut by_event);
+                } else if let Some(group_events) = value.as_object() {
+                    // Antigravity named-group format: { "<group>": { "<Event>": [...] } }
+                    collect_hook_event_map(group_events, &mut by_event);
+                }
+            }
+        }
+        return by_event
+            .into_iter()
+            .filter_map(|(event, lines)| {
+                (!lines.is_empty()).then(|| (event, path.clone(), lines.join(" · ")))
+            })
+            .collect();
+    }
+    Vec::new()
+}
+
+/// Plugin skills from Antigravity's `~/.gemini/config` folder.
+pub fn scan_antigravity(gemini_config_dir: &Path) -> Vec<PluginSkill> {
+    let plugins_dir = gemini_config_dir.join("plugins");
+    let Ok(read) = fs::read_dir(&plugins_dir) else {
+        return Vec::new();
+    };
+    let config_plugins = read_json(&gemini_config_dir.join("config.json"))
+        .and_then(|c| c.get("plugins").cloned())
+        .unwrap_or(Value::Null);
+    let import_dates: HashMap<String, String> = read_json(&gemini_config_dir.join("import_manifest.json"))
+        .and_then(|m| m.get("imports").and_then(Value::as_array).cloned())
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.get("name").and_then(Value::as_str)?;
+            let at = entry.get("importedAt").and_then(Value::as_str)?;
+            Some((name.to_string(), at.to_string()))
+        })
+        .collect();
+
+    let mut plugin_dirs: Vec<PathBuf> = read
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    plugin_dirs.sort();
+
+    let mut skills = Vec::new();
+    for root in plugin_dirs {
+        let Some(plugin) = root.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if plugin.starts_with('.') {
+            continue;
+        }
+        let entry_cfg = config_plugins.get(plugin);
+        let is_enabled = entry_cfg
+            .and_then(|e| e.get("enabled"))
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let marketplace = entry_cfg
+            .and_then(|e| e.pointer("/installedFrom/marketplace"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("antigravity");
+        let installed_at = entry_cfg
+            .and_then(|e| e.pointer("/installProvenance/installedAt"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| import_dates.get(plugin).cloned());
+
+        let found_skills = antigravity_skills(&root.join("skills"));
+        let found_commands = entries(&root.join("commands"), |path| {
+            if path.extension()? != "md" {
+                return None;
+            }
+            Some((path.file_stem()?.to_str()?.to_string(), path.to_path_buf()))
+        });
+        let found_agents = entries(&root.join("agents"), |path| {
+            if path.extension()? != "md" {
+                return None;
+            }
+            Some((path.file_stem()?.to_str()?.to_string(), path.to_path_buf()))
+        });
+
+        let mut push = |kind: &str, name: String, invoke_name: String, path: PathBuf, detail: Option<String>| {
+            skills.push(PluginSkill {
+                agent: "antigravity".to_string(),
+                name,
+                invoke_name,
+                plugin: plugin.to_string(),
+                marketplace: marketplace.to_string(),
+                kind: kind.to_string(),
+                path: path.to_string_lossy().into_owned(),
+                enabled: is_enabled,
+                read_only: false,
+                detail,
+                installed_at: installed_at.clone(),
+                updated_at: None,
+            });
+        };
+
+        for (name, path) in found_skills {
+            let invoke_name = name.clone();
+            push("skill", name, invoke_name, path, None);
+        }
+        for (name, path) in found_commands {
+            let invoke_name = name.clone();
+            push("command", name, invoke_name, path, None);
+        }
+        for (name, path) in found_agents {
+            let invoke_name = format!("{plugin}:{name}");
+            push("agent", name, invoke_name, path, None);
+        }
+        for (name, path, detail) in antigravity_mcp_servers(&root) {
+            let invoke_name = format!("{plugin}:{name}");
+            push("mcp", name, invoke_name, path, Some(detail));
+        }
+        for (name, path, detail) in antigravity_hook_events(&root) {
+            let invoke_name = format!("{plugin}:{name}");
+            push("hook", name, invoke_name, path, Some(detail));
+        }
+    }
+    skills
+}
+
+/// Built-in skills shipped by Antigravity itself (`~/.gemini/antigravity/builtin/skills`).
+pub fn scan_antigravity_builtin(builtin_dir: &Path) -> Vec<PluginSkill> {
+    antigravity_skills(&builtin_dir.join("skills"))
+        .into_iter()
+        .map(|(name, path)| PluginSkill {
+            agent: "antigravity".to_string(),
+            invoke_name: name.clone(),
+            name,
+            plugin: "builtin".to_string(),
+            marketplace: "antigravity".to_string(),
+            kind: "skill".to_string(),
+            path: path.to_string_lossy().into_owned(),
+            enabled: true,
+            read_only: true,
+            detail: None,
+            installed_at: None,
+            updated_at: None,
+        })
+        .collect()
 }
 
 /// `<plugin>@<marketplace>`, nothing that the CLI could read as a flag.
@@ -270,14 +525,54 @@ pub fn interpret_toggle_output(stdout: &str, stderr: &str) -> Result<(), String>
     Ok(())
 }
 
-/// Turns a whole plugin on or off for Claude Code (user scope), through the
-/// CLI so `settings.json` is written the way Claude Code expects. Sessions
-/// already running keep what they loaded until they reload.
+/// Turns a whole plugin on or off, delegating to `claude plugin` or `agy plugin`.
+/// Sessions already running keep what they loaded until they reload.
 #[tauri::command]
-pub async fn set_plugin_enabled(plugin_id: String, enabled: bool) -> Result<(), String> {
+pub async fn set_plugin_enabled(
+    plugin_id: String,
+    enabled: bool,
+    agent: Option<String>,
+) -> Result<(), String> {
     check_plugin_id(&plugin_id)?;
     let verb = if enabled { "enable" } else { "disable" };
     let home = std::env::var("HOME").unwrap_or_default();
+
+    if agent.as_deref() == Some("antigravity") {
+        let plugin_name = plugin_id
+            .split_once('@')
+            .map(|(p, _)| p)
+            .unwrap_or(&plugin_id);
+        if plugin_name == "builtin" {
+            return Err("Built-in Antigravity skills cannot be disabled".to_string());
+        }
+        let local = Path::new(&home).join(".local/bin/agy");
+        let program = if local.is_file() {
+            local
+        } else {
+            PathBuf::from("agy")
+        };
+        let output = tokio::process::Command::new(program)
+            .args(["plugin", verb, plugin_name])
+            .output()
+            .await
+            .map_err(|e| format!("Failed to run agy plugin {verb}: {e}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let detail = if stderr.trim().is_empty() {
+                stdout.trim()
+            } else {
+                stderr.trim()
+            };
+            return Err(if detail.is_empty() {
+                format!("agy plugin {verb} failed")
+            } else {
+                detail.to_string()
+            });
+        }
+        return Ok(());
+    }
+
     let local = Path::new(&home).join(".local/bin/claude");
     // The app's PATH comes from fix_path_env; fall back to the native installer's spot.
     let program = if local.is_file() { local } else { PathBuf::from("claude") };
@@ -295,10 +590,17 @@ pub async fn set_plugin_enabled(plugin_id: String, enabled: bool) -> Result<(), 
 #[tauri::command]
 pub async fn get_plugin_skills() -> Result<Vec<PluginSkill>, String> {
     let home = std::env::var("HOME").map_err(|_| "HOME is not set".to_string())?;
-    let claude_dir = Path::new(&home).join(".claude");
-    tokio::task::spawn_blocking(move || scan(&claude_dir))
-        .await
-        .map_err(|e| e.to_string())
+    let home_path = PathBuf::from(home);
+    tokio::task::spawn_blocking(move || {
+        let mut all = scan(&home_path.join(".claude"));
+        all.extend(scan_antigravity(&home_path.join(".gemini/config")));
+        all.extend(scan_antigravity_builtin(
+            &home_path.join(".gemini/antigravity/builtin"),
+        ));
+        all
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -398,5 +700,128 @@ mod tests {
     #[test]
     fn no_manifest_means_no_plugin_skills() {
         assert!(scan(Path::new("/definitely/not/here")).is_empty());
+        assert!(scan_antigravity(Path::new("/definitely/not/here")).is_empty());
+    }
+
+    #[test]
+    fn lists_antigravity_plugins_deduping_wrapper_skills_and_reading_config() {
+        let tmp = std::env::temp_dir().join(format!("atelier-agy-plugins-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+
+        let vyductan = tmp.join("plugins/vyductan");
+        write(
+            &vyductan.join("skills/mop/SKILL.md"),
+            "---\nname: mop\ndescription: Make it work\n---\n",
+        );
+        write(
+            &vyductan.join("skills/vyductan-cmd-mop/SKILL.md"),
+            "---\nname: mop\ndescription: Wrapper\n---\n",
+        );
+        write(
+            &vyductan.join("skills/vyductan-cmd-sp-debug/SKILL.md"),
+            "---\nname: sp-debug\ndescription: Debug\n---\n",
+        );
+
+        let dak = tmp.join("plugins/dak");
+        write(&dak.join("skills/bq/SKILL.md"), "---\nname: bq\n---\n");
+        write(
+            &dak.join("mcp.json"),
+            r#"{"mcpServers":{"dak-nb":{"command":"node","args":["${PLUGIN_ROOT}/mcp/index.js"]}}}"#,
+        );
+        write(
+            &dak.join("hooks.json"),
+            r#"{"dak-setup-sync":{"SessionStart":[{"type":"command","command":"node skills/dak-setup/run.js"}]}}"#,
+        );
+
+        let off = tmp.join("plugins/off-plugin");
+        write(&off.join("skills/hidden/SKILL.md"), "---\nname: hidden\n---\n");
+
+        write(
+            &tmp.join("config.json"),
+            r#"{"plugins":{"vyductan":{"enabled":true},"dak":{"enabled":true,"installedFrom":{"marketplace":"antigravity-plugins-official"}},"off-plugin":{"enabled":false}}}"#,
+        );
+        write(
+            &tmp.join("import_manifest.json"),
+            r#"{"imports":[{"name":"vyductan","importedAt":"2026-06-18T16:22:15Z"}]}"#,
+        );
+
+        let skills = scan_antigravity(&tmp);
+        let _ = fs::remove_dir_all(&tmp);
+
+        let summary: Vec<_> = skills
+            .iter()
+            .map(|s| {
+                (
+                    s.agent.as_str(),
+                    s.plugin.as_str(),
+                    s.marketplace.as_str(),
+                    s.name.as_str(),
+                    s.invoke_name.as_str(),
+                    s.kind.as_str(),
+                    s.enabled,
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("antigravity", "dak", "antigravity-plugins-official", "bq", "bq", "skill", true),
+                ("antigravity", "dak", "antigravity-plugins-official", "dak-nb", "dak:dak-nb", "mcp", true),
+                ("antigravity", "dak", "antigravity-plugins-official", "SessionStart", "dak:SessionStart", "hook", true),
+                ("antigravity", "off-plugin", "antigravity", "hidden", "hidden", "skill", false),
+                ("antigravity", "vyductan", "antigravity", "mop", "mop", "skill", true),
+                ("antigravity", "vyductan", "antigravity", "sp-debug", "sp-debug", "skill", true),
+            ]
+        );
+        assert!(skills[4].path.ends_with("skills/mop/SKILL.md"));
+        assert!(skills[5].path.ends_with("skills/vyductan-cmd-sp-debug/SKILL.md"));
+        assert_eq!(skills[4].installed_at.as_deref(), Some("2026-06-18T16:22:15Z"));
+        assert_eq!(skills[1].detail.as_deref(), Some("stdio · node mcp/index.js"));
+        assert_eq!(skills[2].detail.as_deref(), Some("node skills/dak-setup/run.js"));
+    }
+
+    #[test]
+    fn lists_antigravity_builtin_skills_as_read_only() {
+        let tmp = std::env::temp_dir().join(format!("atelier-agy-builtin-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+
+        write(
+            &tmp.join("skills/migrate-workflows/SKILL.md"),
+            "---\nname: migrate-workflows\ndescription: Migrate\n---\n",
+        );
+        write(
+            &tmp.join("skills/antigravity_guide/SKILL.md"),
+            "---\nname: antigravity-guide\ndescription: Guide\n---\n",
+        );
+        write(
+            &tmp.join("skills/native_swarm/SKILL.md"),
+            "---\nname: swarm\ndescription: Swarm\n---\n",
+        );
+
+        let skills = scan_antigravity_builtin(&tmp);
+        let _ = fs::remove_dir_all(&tmp);
+
+        let summary: Vec<_> = skills
+            .iter()
+            .map(|s| {
+                (
+                    s.agent.as_str(),
+                    s.plugin.as_str(),
+                    s.marketplace.as_str(),
+                    s.name.as_str(),
+                    s.invoke_name.as_str(),
+                    s.enabled,
+                    s.read_only,
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("antigravity", "builtin", "antigravity", "antigravity-guide", "antigravity-guide", true, true),
+                ("antigravity", "builtin", "antigravity", "migrate-workflows", "migrate-workflows", true, true),
+                ("antigravity", "builtin", "antigravity", "swarm", "swarm", true, true),
+            ]
+        );
     }
 }

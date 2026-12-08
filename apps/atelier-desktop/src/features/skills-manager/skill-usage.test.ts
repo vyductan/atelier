@@ -177,11 +177,14 @@ describe("plugin skills", () => {
   const plugin = (name: string, pluginName: string): InstalledSkill => ({
     ...skill(name),
     plugin: {
+      agent: "claude-code",
       plugin: pluginName,
       marketplace: "official",
       kind: "skill",
       invokeName: `${pluginName}:${name}`,
       enabled: true,
+      readOnly: false,
+      detail: null,
     },
   });
 
@@ -219,11 +222,13 @@ describe("isCounted", () => {
   const of = (kind: "skill" | "command" | "agent" | "mcp" | "hook") => ({
     ...base,
     plugin: {
+      agent: "claude-code",
       plugin: "p",
       marketplace: "m",
       kind,
       invokeName: "p:x",
       enabled: true,
+      readOnly: false,
       detail: null,
     },
   });

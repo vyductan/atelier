@@ -1,7 +1,5 @@
 import type { InstalledSkill } from "../../lib/skills-client";
-
-/** The agent column a plugin's switch lives in: plugins are Claude Code only. */
-export const PLUGIN_AGENT = "claude-code";
+import type { PluginAgent } from "../../lib/tauri";
 
 export function pluginId(skill: InstalledSkill): string | null {
   return skill.plugin
@@ -11,16 +9,30 @@ export function pluginId(skill: InstalledSkill): string | null {
 
 /**
  * The plugin a group stands for, when every skill in it comes from that one
- * plugin; its header then carries the plugin's on/off switch.
+ * plugin and agent; its header then carries the plugin's on/off switch.
  */
-export function groupPlugin(
-  skills: InstalledSkill[],
-): { id: string; enabled: boolean } | null {
+export function groupPlugin(skills: InstalledSkill[]): {
+  id: string;
+  agent: PluginAgent;
+  enabled: boolean;
+  readOnly: boolean;
+} | null {
   const first = skills[0];
   const id = first ? pluginId(first) : null;
   if (!first?.plugin || !id) return null;
-  if (!skills.every((skill) => pluginId(skill) === id)) return null;
-  return { id, enabled: first.plugin.enabled };
+  const agent = first.plugin.agent;
+  const readOnly = first.plugin.readOnly;
+  if (
+    !skills.every(
+      (skill) =>
+        pluginId(skill) === id &&
+        skill.plugin?.agent === agent &&
+        skill.plugin.readOnly === readOnly,
+    )
+  ) {
+    return null;
+  }
+  return { id, agent, enabled: first.plugin.enabled, readOnly };
 }
 
 export function isFromDisabledPlugin(skill: InstalledSkill): boolean {
@@ -51,7 +63,8 @@ export function countDisabledPlugins(
   const ids = new Set<string>();
   for (const [, skills] of groups)
     for (const skill of skills)
-      if (isFromDisabledPlugin(skill)) ids.add(pluginId(skill) ?? "");
+      if (isFromDisabledPlugin(skill) && skill.plugin)
+        ids.add(`${skill.plugin.agent}:${pluginId(skill) ?? ""}`);
   return ids.size;
 }
 
@@ -60,9 +73,12 @@ export function setPluginFlag(
   skills: InstalledSkill[],
   id: string,
   enabled: boolean,
+  agent?: PluginAgent,
 ): InstalledSkill[] {
   return skills.map((skill) =>
-    skill.plugin && pluginId(skill) === id
+    skill.plugin &&
+    pluginId(skill) === id &&
+    (!agent || skill.plugin.agent === agent)
       ? { ...skill, plugin: { ...skill.plugin, enabled } }
       : skill,
   );

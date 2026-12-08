@@ -483,7 +483,10 @@ export async function getDetectedAgents(): Promise<string[]> {
 }
 
 /** Mirrors `PluginSkill` in src-tauri/src/features/skills/plugins.rs. */
+export type PluginAgent = "claude-code" | "antigravity";
+
 export interface PluginSkill {
+  agent: PluginAgent;
   name: string;
   invokeName: string;
   plugin: string;
@@ -491,6 +494,8 @@ export interface PluginSkill {
   kind: "skill" | "command" | "agent" | "mcp" | "hook";
   path: string;
   enabled: boolean;
+  /** True for built-in skills shipped by the agent itself (cannot be toggled off). */
+  readOnly: boolean;
   /** MCP server URL/command or a hook's commands; null for Markdown kinds. */
   detail: string | null;
   installedAt: string | null;
@@ -517,13 +522,18 @@ export async function getSkillMeta(
   return await invoke<Record<string, SkillMeta>>("get_skill_meta", { paths });
 }
 
-/** `pluginId` is `<plugin>@<marketplace>`; user scope, through `claude plugin`. */
+/** `pluginId` is `<plugin>@<marketplace>`; toggles via `claude plugin` or `agy plugin`. */
 export async function setPluginEnabled(
   pluginId: string,
   enabled: boolean,
+  agent: PluginAgent = "claude-code",
 ): Promise<void> {
   ensureTauri();
-  return await invoke<void>("set_plugin_enabled", { pluginId, enabled });
+  return await invoke<void>("set_plugin_enabled", {
+    pluginId,
+    enabled,
+    agent,
+  });
 }
 
 export async function getSkillUsage(): Promise<SkillUsageReport> {
@@ -562,6 +572,33 @@ export async function openSkillPath(
 ): Promise<void> {
   ensureTauri();
   await invoke<void>("open_skill_path", { path, reveal });
+}
+
+/** Mirrors `SkillSymlink` and `SkillSymlinks` in src-tauri/src/features/skills/symlinks.rs. */
+export type SkillSymlinkStatus = "active" | "parked" | "saved";
+
+export interface SkillSymlink {
+  path: string;
+  displayPath: string;
+  target: string;
+  status: SkillSymlinkStatus;
+  aliases: string[];
+}
+
+export interface SkillSymlinks {
+  canonicalPath: string;
+  displayCanonicalPath: string;
+  links: SkillSymlink[];
+}
+
+export async function getSkillSymlinks(path: string): Promise<SkillSymlinks> {
+  ensureTauri();
+  return await invoke<SkillSymlinks>("get_skill_symlinks", { path });
+}
+
+export async function revealSkillSymlink(path: string): Promise<void> {
+  ensureTauri();
+  await invoke<void>("reveal_skill_symlink", { path });
 }
 
 /** Names of installed skills with a newer version upstream (`skills check`). */
@@ -605,7 +642,9 @@ export interface SkillChanges {
   changes: SkillChange[];
 }
 
-export async function getSkillChanges(skillName: string): Promise<SkillChanges> {
+export async function getSkillChanges(
+  skillName: string,
+): Promise<SkillChanges> {
   ensureTauri();
   return await invoke<SkillChanges>("get_skill_changes", { skillName });
 }

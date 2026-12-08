@@ -14,12 +14,18 @@ import {
 } from "@acme/ui/components/tabs";
 
 import type { InstalledSkill } from "../../lib/skills-client";
-import type { SkillFiles } from "../../lib/tauri";
-import { getSkillFiles, openSkillPath, readSkillFile } from "../../lib/tauri";
-import { languageOf, splitFrontMatter } from "./skill-content";
+import type { SkillFiles, SkillSymlinks } from "../../lib/tauri";
+import {
+  getSkillFiles,
+  getSkillSymlinks,
+  openSkillPath,
+  readSkillFile,
+} from "../../lib/tauri";
 import { SkillChangesView } from "./skill-changes-view";
+import { languageOf, splitFrontMatter } from "./skill-content";
+import { SkillSymlinksView } from "./skill-symlinks-view";
 
-export type SkillDrawerTab = "files" | "changes";
+export type SkillDrawerTab = "files" | "symlinks" | "changes";
 
 const markdownComponents = {
   h1: (props: React.ComponentPropsWithoutRef<"h1">) => (
@@ -237,6 +243,47 @@ export function SkillContentDrawer({
   const hasChanges = skill !== null && !skill.plugin && skill.inStore;
   // The file on screen, for the editor/Finder buttons; the skill path until one loads.
   const [target, setTarget] = useState<string | null>(null);
+  const [symlinksState, setSymlinksState] = useState<{
+    key: string;
+    result: { data: SkillSymlinks } | { error: string };
+  } | null>(null);
+
+  const symlinksKey = skill
+    ? `${skill.path}|${skill.disabled ? "1" : "0"}|${JSON.stringify(skill.agentStates)}`
+    : null;
+  const skillPath = skill?.path ?? null;
+
+  useEffect(() => {
+    if (!symlinksKey || !skillPath) return;
+    let live = true;
+    getSkillSymlinks(skillPath)
+      .then((data) => {
+        if (live) setSymlinksState({ key: symlinksKey, result: { data } });
+      })
+      .catch((error: unknown) => {
+        if (live) {
+          setSymlinksState({
+            key: symlinksKey,
+            result: { error: String(error) },
+          });
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [symlinksKey, skillPath]);
+
+  const currentSymlinks =
+    symlinksState && symlinksState.key === symlinksKey
+      ? symlinksState.result
+      : null;
+  const linkCount =
+    currentSymlinks && "data" in currentSymlinks
+      ? currentSymlinks.data.links.length
+      : null;
+  const effectiveTab: SkillDrawerTab =
+    tab === "changes" && !hasChanges ? "files" : tab;
+
   const openTarget = target ?? skill?.path ?? "";
   const title = skill?.plugin
     ? `${skill.plugin.kind === "command" ? "/" : ""}${skill.plugin.invokeName}`
@@ -276,20 +323,30 @@ export function SkillContentDrawer({
         </div>
       }
     >
-      {skill && hasChanges ? (
+      {skill ? (
         <Tabs
-          value={tab}
+          value={effectiveTab}
           onValueChange={(value) => onTabChange(value as SkillDrawerTab)}
           className="flex h-full min-h-0 flex-col"
         >
           <TabsList className="mb-3 self-start">
             <TabsTrigger value="files">Files</TabsTrigger>
-            <TabsTrigger value="changes">
-              Changes
-              {outdated ? (
-                <span className="ml-1.5 size-1.5 rounded-full bg-primary" />
+            <TabsTrigger value="symlinks">
+              Symlinks
+              {linkCount !== null ? (
+                <span className="ml-1.5 text-xs text-muted-foreground tabular-nums">
+                  {linkCount}
+                </span>
               ) : null}
             </TabsTrigger>
+            {hasChanges ? (
+              <TabsTrigger value="changes">
+                Changes
+                {outdated ? (
+                  <span className="ml-1.5 size-1.5 rounded-full bg-primary" />
+                ) : null}
+              </TabsTrigger>
+            ) : null}
           </TabsList>
           <TabsContent value="files" className="min-h-0 flex-1">
             <SkillFilesView
@@ -298,23 +355,26 @@ export function SkillContentDrawer({
               onTarget={setTarget}
             />
           </TabsContent>
-          <TabsContent value="changes" className="min-h-0 flex-1">
-            <SkillChangesView
-              key={skill.name}
-              name={skill.name}
-              outdated={outdated}
-              updating={updating}
-              onUpdate={onUpdate}
-              onViewed={onChangesViewed}
+          <TabsContent value="symlinks" className="min-h-0 flex-1">
+            <SkillSymlinksView
+              key={symlinksKey ?? skill.path}
+              symlinks={currentSymlinks}
+              onRevealSource={() => void openSkillPath(skill.path, true)}
             />
           </TabsContent>
+          {hasChanges ? (
+            <TabsContent value="changes" className="min-h-0 flex-1">
+              <SkillChangesView
+                key={skill.name}
+                name={skill.name}
+                outdated={outdated}
+                updating={updating}
+                onUpdate={onUpdate}
+                onViewed={onChangesViewed}
+              />
+            </TabsContent>
+          ) : null}
         </Tabs>
-      ) : skill ? (
-        <SkillFilesView
-          key={skill.path}
-          path={skill.path}
-          onTarget={setTarget}
-        />
       ) : null}
     </Drawer>
   );

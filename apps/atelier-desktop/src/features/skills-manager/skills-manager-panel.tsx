@@ -14,7 +14,7 @@ import type {
   Skill,
   SkillUsageReport,
 } from "../../lib/skills-client";
-import type { SkillMeta } from "../../lib/tauri";
+import type { PluginAgent, SkillMeta } from "../../lib/tauri";
 import { skillsClient } from "../../lib/skills-client";
 import { installSkill } from "../../lib/tauri";
 import { useToastStore } from "../../store/toast-store";
@@ -289,19 +289,24 @@ export function SkillsManagerPanel() {
 
   const handleSetPluginEnabled = async (
     pluginId: string,
+    agent: PluginAgent,
     enabled: boolean,
     groupKey: string,
   ) => {
     if (togglingSkillName || togglingGroupKey) return;
     setTogglingGroupKey(groupKey);
-    // Blocks every other switch while the CLI rewrites settings.json.
+    // Blocks every other switch while the CLI rewrites plugin config.
     setTogglingSkillName(`plugin:${pluginId}`);
     try {
-      await skillsClient.setPluginEnabled(pluginId, enabled);
+      await skillsClient.setPluginEnabled(pluginId, enabled, agent);
       // Only the plugin's flag changed: flip it in place, no rescan.
-      setInstalledSkills((skills) => setPluginFlag(skills, pluginId, enabled));
+      setInstalledSkills((skills) =>
+        setPluginFlag(skills, pluginId, enabled, agent),
+      );
+      const agentLabel =
+        agent === "antigravity" ? "Antigravity" : "Claude Code";
       addToast(
-        `${enabled ? "Enabled" : "Disabled"} ${pluginId} for new Claude Code sessions`,
+        `${enabled ? "Enabled" : "Disabled"} ${pluginId} for new ${agentLabel} sessions`,
         "success",
       );
     } catch (error_: unknown) {
@@ -536,8 +541,13 @@ export function SkillsManagerPanel() {
                 }
                 uninstallingSkillName={uninstallingSkillName}
                 onUninstall={(skillName) => void handleUninstall(skillName)}
-                onSetPluginEnabled={(pluginId, enabled, groupKey) =>
-                  void handleSetPluginEnabled(pluginId, enabled, groupKey)
+                onSetPluginEnabled={(pluginId, agent, enabled, groupKey) =>
+                  void handleSetPluginEnabled(
+                    pluginId,
+                    agent,
+                    enabled,
+                    groupKey,
+                  )
                 }
                 usage={skillUsage}
                 meta={skillMeta}

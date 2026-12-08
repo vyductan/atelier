@@ -5,6 +5,7 @@ pub mod disable;
 pub mod content;
 pub mod meta;
 pub mod plugins;
+pub mod symlinks;
 pub mod updates;
 pub mod usage;
 
