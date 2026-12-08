@@ -23,14 +23,22 @@ import { WorkbenchStatusBar } from "./workbench-status-bar";
 import { ChatSidebar } from "./chat-sidebar";
 import { SkillsManagerPanel } from "../features/skills-manager/skills-manager-panel";
 import { ServicesPanel } from "../features/services/services-panel";
+import { SpaceLensPanel } from "../features/space-lens/space-lens-panel";
 
-export type AppView = "chats" | "sync" | "services" | "skills" | "config";
+export type AppView =
+  | "chats"
+  | "sync"
+  | "services"
+  | "skills"
+  | "space-lens"
+  | "config";
 
 const APP_VIEWS: readonly AppView[] = [
   "chats",
   "sync",
   "services",
   "skills",
+  "space-lens",
   "config",
 ];
 
@@ -110,6 +118,9 @@ export function AppShell({
   );
   const [hasMountedServicesView, setHasMountedServicesView] = useState(
     initialView === "services",
+  );
+  const [hasMountedSpaceLensView, setHasMountedSpaceLensView] = useState(
+    initialView === "space-lens",
   );
   const [taskWorkbench, setTaskWorkbench] = useState<TaskWorkbench | null>(
     null,
@@ -362,6 +373,9 @@ export function AppShell({
           if (value === "services") {
             setHasMountedServicesView(true);
           }
+          if (value === "space-lens") {
+            setHasMountedSpaceLensView(true);
+          }
 
           setActiveView(value);
         }
@@ -390,6 +404,9 @@ export function AppShell({
           </TabsTrigger>
           <TabsTrigger value="skills" className="px-3 py-1 text-xs">
             Skills
+          </TabsTrigger>
+          <TabsTrigger value="space-lens" className="px-3 py-1 text-xs">
+            Space Lens
           </TabsTrigger>
           <TabsTrigger value="config" className="px-3 py-1 text-xs">
             Claude Config
@@ -523,6 +540,13 @@ export function AppShell({
           {hasMountedSkillsView ? (
             <main className="flex flex-1 flex-col overflow-hidden bg-background">
               <SkillsManagerPanel />
+            </main>
+          ) : null}
+        </TabsContent>
+        <TabsContent value="space-lens" className="flex flex-1 flex-col overflow-hidden">
+          {hasMountedSpaceLensView ? (
+            <main className="bg-background flex flex-1 flex-col overflow-hidden">
+              <SpaceLensPanel />
             </main>
           ) : null}
         </TabsContent>

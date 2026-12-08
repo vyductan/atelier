@@ -25,6 +25,9 @@
     "lint:fix": "turbo run lint --continue -- --fix --cache --cache-location .cache/.eslintcache",
     "lint:web": "turbo run lint --continue -F web... -- --cache --cache-location .cache/.eslintcache",
     "lint:ws": "pnpm dlx sherif@latest",
+    "test": "vitest run",
+    "test:rust": "cargo test --lib --quiet --manifest-path apps/atelier-desktop/src-tauri/Cargo.toml",
+    "test:space-lens": "vitest run apps/atelier-desktop/src/features/space-lens/",
     "typecheck": "turbo run typecheck",
     "update:pnpm": "node scripts/update-pnpm.js",
     "web:dev": "turbo watch dev --continue -F web..."

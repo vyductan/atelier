@@ -2290,21 +2290,21 @@ mod tests {
         std::fs::write(components_dir.join("button.tsx"), b"export const Button = 1;\n")
             .expect("initial acme file should be written");
 
-        let init_status = std::process::Command::new("git")
+        let init_output = std::process::Command::new("git")
             .args(["init", "-b", "main"])
             .current_dir(&acme_root)
-            .status()
+            .output()
             .expect("git init should run");
-        assert!(init_status.success(), "git init should succeed");
+        assert!(init_output.status.success(), "git init should succeed");
 
-        let add_status = std::process::Command::new("git")
+        let add_output = std::process::Command::new("git")
             .args(["add", "."])
             .current_dir(&acme_root)
-            .status()
+            .output()
             .expect("git add should run");
-        assert!(add_status.success(), "git add should succeed");
+        assert!(add_output.status.success(), "git add should succeed");
 
-        let commit_status = std::process::Command::new("git")
+        let commit_output = std::process::Command::new("git")
             .args([
                 "-c",
                 "user.name=Atelier Test",
@@ -2315,9 +2315,9 @@ mod tests {
                 "initial commit",
             ])
             .current_dir(&acme_root)
-            .status()
+            .output()
             .expect("git commit should run");
-        assert!(commit_status.success(), "git commit should succeed");
+        assert!(commit_output.status.success(), "git commit should succeed");
 
         std::fs::write(components_dir.join("button.tsx"), b"export const Button = 2;\n")
             .expect("updated acme file should be written");
@@ -2349,21 +2349,21 @@ mod tests {
         std::fs::write(docs_dir.join("note.txt"), b"hello\n")
             .expect("initial docs file should be written");
 
-        let init_status = std::process::Command::new("git")
+        let init_output = std::process::Command::new("git")
             .args(["init", "-b", "main"])
             .current_dir(&temp_root)
-            .status()
+            .output()
             .expect("git init should run");
-        assert!(init_status.success(), "git init should succeed");
+        assert!(init_output.status.success(), "git init should succeed");
 
-        let add_status = std::process::Command::new("git")
+        let add_output = std::process::Command::new("git")
             .args(["add", "."])
             .current_dir(&temp_root)
-            .status()
+            .output()
             .expect("git add should run");
-        assert!(add_status.success(), "git add should succeed");
+        assert!(add_output.status.success(), "git add should succeed");
 
-        let commit_status = std::process::Command::new("git")
+        let commit_output = std::process::Command::new("git")
             .args([
                 "-c",
                 "user.name=Atelier Test",
@@ -2374,9 +2374,9 @@ mod tests {
                 "initial commit",
             ])
             .current_dir(&temp_root)
-            .status()
+            .output()
             .expect("git commit should run");
-        assert!(commit_status.success(), "git commit should succeed");
+        assert!(commit_output.status.success(), "git commit should succeed");
 
         std::fs::write(docs_dir.join("note.txt"), b"updated\n")
             .expect("updated docs file should be written");
@@ -2657,13 +2657,13 @@ mod tests {
             .args(["init", "-b", "main", primary_root.to_string_lossy().as_ref()])
             .output()
             .expect("primary git repo should initialize");
-        let add_status = std::process::Command::new("git")
+        let add_output = std::process::Command::new("git")
             .args(["add", "."])
             .current_dir(&primary_root)
-            .status()
+            .output()
             .expect("git add should run");
-        assert!(add_status.success(), "git add should succeed");
-        let commit_status = std::process::Command::new("git")
+        assert!(add_output.status.success(), "git add should succeed");
+        let commit_output = std::process::Command::new("git")
             .args([
                 "-c",
                 "user.name=Atelier Test",
@@ -2674,9 +2674,9 @@ mod tests {
                 "initial commit",
             ])
             .current_dir(&primary_root)
-            .status()
+            .output()
             .expect("git commit should run");
-        assert!(commit_status.success(), "git commit should succeed");
+        assert!(commit_output.status.success(), "git commit should succeed");
 
         let push_result = preview_sync_changes(
             project_root.to_string_lossy().into_owned(),
@@ -2855,13 +2855,13 @@ mod tests {
             .args(["init", "-b", "main", primary_root.to_string_lossy().as_ref()])
             .output()
             .expect("primary git repo should initialize");
-        let add_status = std::process::Command::new("git")
+        let add_output = std::process::Command::new("git")
             .args(["add", "."])
             .current_dir(&primary_root)
-            .status()
+            .output()
             .expect("git add should run");
-        assert!(add_status.success(), "git add should succeed");
-        let commit_status = std::process::Command::new("git")
+        assert!(add_output.status.success(), "git add should succeed");
+        let commit_output = std::process::Command::new("git")
             .args([
                 "-c",
                 "user.name=Atelier Test",
@@ -2872,9 +2872,9 @@ mod tests {
                 "initial commit",
             ])
             .current_dir(&primary_root)
-            .status()
+            .output()
             .expect("git commit should run");
-        assert!(commit_status.success(), "git commit should succeed");
+        assert!(commit_output.status.success(), "git commit should succeed");
 
         let preview = preview_sync_changes(
             project_root.to_string_lossy().into_owned(),
@@ -3194,21 +3194,21 @@ mod tests {
         std::fs::write(temp_root.join("package.json"), b"{}")
             .expect("repo root file should be written");
 
-        let init_status = std::process::Command::new("git")
+        let init_output = std::process::Command::new("git")
             .args(["init", "-b", "main"])
             .current_dir(&temp_root)
-            .status()
+            .output()
             .expect("git init should run");
-        assert!(init_status.success(), "git init should succeed");
+        assert!(init_output.status.success(), "git init should succeed");
 
-        let add_status = std::process::Command::new("git")
+        let add_output = std::process::Command::new("git")
             .args(["add", "package.json"])
             .current_dir(&temp_root)
-            .status()
+            .output()
             .expect("git add should run");
-        assert!(add_status.success(), "git add should succeed");
+        assert!(add_output.status.success(), "git add should succeed");
 
-        let commit_status = std::process::Command::new("git")
+        let commit_output = std::process::Command::new("git")
             .args([
                 "-c",
                 "user.name=Atelier Test",
@@ -3219,9 +3219,9 @@ mod tests {
                 "initial commit",
             ])
             .current_dir(&temp_root)
-            .status()
+            .output()
             .expect("git commit should run");
-        assert!(commit_status.success(), "git commit should succeed");
+        assert!(commit_output.status.success(), "git commit should succeed");
 
         let result = get_repo_metadata(temp_root.to_string_lossy().to_string());
 
@@ -3248,21 +3248,21 @@ mod tests {
         std::fs::write(acme_root.join("package.json"), b"{}")
             .expect("nested repo file should be written");
 
-        let init_status = std::process::Command::new("git")
+        let init_output = std::process::Command::new("git")
             .args(["init", "-b", "main"])
             .current_dir(&acme_root)
-            .status()
+            .output()
             .expect("git init should run");
-        assert!(init_status.success(), "git init should succeed");
+        assert!(init_output.status.success(), "git init should succeed");
 
-        let add_status = std::process::Command::new("git")
+        let add_output = std::process::Command::new("git")
             .args(["add", "package.json"])
             .current_dir(&acme_root)
-            .status()
+            .output()
             .expect("git add should run");
-        assert!(add_status.success(), "git add should succeed");
+        assert!(add_output.status.success(), "git add should succeed");
 
-        let commit_status = std::process::Command::new("git")
+        let commit_output = std::process::Command::new("git")
             .args([
                 "-c",
                 "user.name=Atelier Test",
@@ -3273,9 +3273,9 @@ mod tests {
                 "initial commit",
             ])
             .current_dir(&acme_root)
-            .status()
+            .output()
             .expect("git commit should run");
-        assert!(commit_status.success(), "git commit should succeed");
+        assert!(commit_output.status.success(), "git commit should succeed");
 
         let result = get_repo_metadata(temp_root.to_string_lossy().to_string());
 
@@ -3317,13 +3317,13 @@ mod tests {
             .args(["init", "-b", "main", primary_root.to_string_lossy().as_ref()])
             .output()
             .expect("primary git repo should initialize");
-        let add_status = std::process::Command::new("git")
+        let add_output = std::process::Command::new("git")
             .args(["add", "."])
             .current_dir(&primary_root)
-            .status()
+            .output()
             .expect("git add should run");
-        assert!(add_status.success(), "git add should succeed");
-        let commit_status = std::process::Command::new("git")
+        assert!(add_output.status.success(), "git add should succeed");
+        let commit_output = std::process::Command::new("git")
             .args([
                 "-c",
                 "user.name=Atelier Test",
@@ -3334,9 +3334,9 @@ mod tests {
                 "initial commit",
             ])
             .current_dir(&primary_root)
-            .status()
+            .output()
             .expect("git commit should run");
-        assert!(commit_status.success(), "git commit should succeed");
+        assert!(commit_output.status.success(), "git commit should succeed");
 
         let preview = preview_sync_changes(
             project_root.to_string_lossy().into_owned(),
@@ -3419,13 +3419,13 @@ mod tests {
             .args(["init", "-b", "main", primary_root.to_string_lossy().as_ref()])
             .output()
             .expect("primary git repo should initialize");
-        let add_status = std::process::Command::new("git")
+        let add_output = std::process::Command::new("git")
             .args(["add", "."])
             .current_dir(&primary_root)
-            .status()
+            .output()
             .expect("git add should run");
-        assert!(add_status.success(), "git add should succeed");
-        let commit_status = std::process::Command::new("git")
+        assert!(add_output.status.success(), "git add should succeed");
+        let commit_output = std::process::Command::new("git")
             .args([
                 "-c",
                 "user.name=Atelier Test",
@@ -3436,9 +3436,9 @@ mod tests {
                 "initial commit",
             ])
             .current_dir(&primary_root)
-            .status()
+            .output()
             .expect("git commit should run");
-        assert!(commit_status.success(), "git commit should succeed");
+        assert!(commit_output.status.success(), "git commit should succeed");
 
         let preview = preview_sync_changes(
             project_root.to_string_lossy().into_owned(),
@@ -3528,12 +3528,17 @@ mod tests {
     }
 
     fn git_status_success(root: &Path, args: &[&str]) {
-        let status = std::process::Command::new("git")
+        let output = std::process::Command::new("git")
             .args(args)
             .current_dir(root)
-            .status()
+            .output()
             .expect("git command should run");
-        assert!(status.success(), "git command should succeed: {:?}", args);
+        assert!(
+            output.status.success(),
+            "git command should succeed: {:?}\n{}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     fn create_remote_status_fixture(name: &str) -> (PathBuf, PathBuf) {

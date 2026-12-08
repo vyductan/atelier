@@ -44,15 +44,25 @@ pnpm atelier:dev
 ```bash
 pnpm --dir apps/atelier-desktop lint
 pnpm --dir apps/atelier-desktop typecheck
+pnpm --dir apps/atelier-desktop test:space-lens
+pnpm --dir apps/atelier-desktop test:rust
 pnpm --dir apps/atelier-desktop tauri:build
+pnpm --dir apps/atelier-desktop app:install
 ```
+
+### macOS installation & Auto-Clean
+
+- `app:install` runs `scripts/install-macos.sh`: builds the release bundle, replaces `/Applications/Atelier.app`, signs with the fixed `Apple Development` identity (`dev.vyductan.atelier`) so macOS Full Disk Access survives rebuilds, verifies, and launches the app.
+- The Space Lens auto-clean LaunchAgent (`~/Library/LaunchAgents/com.vyductan.spacelens.autoclean.plist`) launches `/Applications/Atelier.app/Contents/MacOS/atelier-desktop --auto-clean`.
 
 ## Project structure
 
 ```text
 apps/atelier-desktop/
+├── scripts/                # macOS build/sign/install helpers
 ├── src/                    # React frontend
-│   ├── components/         # UI components
+│   ├── components/         # App shell & shared views
+│   ├── features/           # Feature modules (services, skills-manager, space-lens, ...)
 │   ├── hooks/              # React hooks
 │   ├── lib/                # Utilities and types
 │   └── store/              # Zustand state

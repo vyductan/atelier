@@ -42,8 +42,19 @@ use features::services::commands::{
     get_services_order, list_services, open_services_config, read_service_log, restart_service,
     save_services_order, set_service_at_login, start_service, stop_service,
 };
+use features::space_lens::{
+    delete_paths, disk_usage, get_auto_clean_config, get_launch_agent_status, permissions,
+    reinstall_launch_agent, run_auto_clean, scan_cache, scan_path, scan_project_garbage,
+    set_auto_clean_config, uninstaller,
+};
 
 fn main() {
+    // Launched by the launchd agent: clean if due and exit, no window.
+    if std::env::args().any(|a| a == features::space_lens::AUTO_CLEAN_FLAG) {
+        features::space_lens::run_auto_clean_headless();
+        return;
+    }
+
     let _ = fix_path_env::fix();
 
     // Start studio HTTP server in background
@@ -134,6 +145,26 @@ fn main() {
             get_night_sleep,
             set_night_sleep,
             set_wake_schedule,
+            scan_path,
+            delete_paths,
+            scan_project_garbage,
+            get_auto_clean_config,
+            set_auto_clean_config,
+            get_launch_agent_status,
+            reinstall_launch_agent,
+            run_auto_clean,
+            uninstaller::get_installed_apps,
+            uninstaller::get_leftovers,
+            uninstaller::find_app_files,
+            uninstaller::get_app_icon_base64,
+            scan_cache::load_space_lens_cache,
+            scan_cache::remove_from_space_lens_cache,
+            scan_cache::load_dev_sweeper_cache,
+            scan_cache::remove_from_dev_sweeper_cache,
+            disk_usage::get_disk_usage,
+            disk_usage::open_trash,
+            permissions::full_disk_access_status,
+            permissions::open_full_disk_access_settings,
         ])
         .setup(|app| {
             start_fs_watcher(app.handle().clone());

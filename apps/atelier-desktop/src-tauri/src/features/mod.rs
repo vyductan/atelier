@@ -7,3 +7,4 @@ pub mod file_ops;
 pub mod skills;
 pub mod services;
 pub mod power;
+pub mod space_lens;

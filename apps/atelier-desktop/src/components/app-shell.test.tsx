@@ -116,6 +116,10 @@ vi.mock("../features/services/services-panel", () => ({
   ServicesPanel: () => <div data-testid="services-panel">Services panel</div>,
 }));
 
+vi.mock("../features/space-lens/space-lens-panel", () => ({
+  SpaceLensPanel: () => <div data-testid="space-lens-panel">Space Lens panel</div>,
+}));
+
 vi.mock("@acme/ui/components/button", () => ({
   Button: ({
     children,
@@ -924,7 +928,7 @@ describe("AppShell", () => {
       ...(container?.querySelectorAll('[data-slot="tabs-trigger"]') ?? []),
     ];
     const tabLabels = tabs.map((tab) => tab.textContent);
-    expect(tabLabels).toEqual(["Services", "Skills", "Claude Config"]);
+    expect(tabLabels).toEqual(["Services", "Skills", "Space Lens", "Claude Config"]);
 
     const activePanel = container?.querySelector(
       '[data-state="active"][data-slot="tabs-content"]',

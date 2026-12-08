@@ -1,8 +1,8 @@
 # atelier-desktop
 
-Tauri desktop app for managing Claude Code sessions and conversations.
-
+Tauri + React desktop app for managing Claude Code sessions, `@acme` workspace sync, local services/skills, and Space Lens disk cleanup.
 
 ## UI Components
 
-Use `@acme/ui` components for all UI elements. See the root `AGENTS.md` for the full component list and styling strategies.
+- Shared primitives live in `../../@acme/ui/src/components/`. Import from `@acme/ui/components/*` (`@acme/ui/shadcn/*` direct imports are blocked by ESLint).
+- See `../AGENTS.md` for macOS `app:install` signing, test commands, and LaunchAgent paths, and `README.md` for directory structure.

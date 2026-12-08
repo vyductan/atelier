@@ -29,7 +29,10 @@ jobs:
 
       - name: Copy env
         shell: bash
-        run: cp .env.example .env
+        run: |
+          if [ -f .env.example ]; then
+            cp .env.example .env
+          fi
 
       - name: Lint
         run: pnpm lint && pnpm lint:ws
@@ -55,3 +58,24 @@ jobs:
 
       - name: Typecheck
         run: pnpm typecheck
+
+  test-space-lens:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup
+        uses: ./@acme/github/setup
+
+      - name: Space Lens Vitest
+        run: pnpm test:space-lens
+
+  test-rust:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust tests
+        run: cargo test --lib --quiet --manifest-path apps/atelier-desktop/src-tauri/Cargo.toml

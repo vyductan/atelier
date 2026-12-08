@@ -2,6 +2,10 @@ import path from "path";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  test: {
+    include: ["apps/atelier-desktop/src/**/*.{test,spec}.{ts,tsx}"],
+    exclude: ["**/node_modules/**", "**/.git/**", "**/.worktrees/**"],
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./apps/atelier-desktop/src"),

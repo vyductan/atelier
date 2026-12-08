@@ -39,6 +39,13 @@ reqwest = { version = "0.12", features = ["json"] }
 serde_yaml = "0.9"
 base64 = "0.22"
 tauri-plugin-window-state = "2"
+jwalk = "0.8.1"
+rayon = "1.11.0"
+plist = "1.8.0"
+icns = "0.4.0"
+
+[dev-dependencies]
+filetime = "0.2"
 
 [features]
 # This feature is used for production builds or when `devPath` points to the filesystem
