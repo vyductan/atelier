@@ -15,7 +15,7 @@ pub struct DiskUsage {
 
 fn int(dict: &plist::Dictionary, keys: &[&str]) -> Option<u64> {
     keys.iter()
-        .find_map(|k| dict.get(*k).and_then(|v| v.as_unsigned_integer()))
+        .find_map(|k| dict.get(k).and_then(|v| v.as_unsigned_integer()))
         .filter(|v| *v > 0)
 }
 

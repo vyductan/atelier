@@ -23,6 +23,7 @@
     "postinstall": "pnpm lint:ws",
     "lint": "turbo run lint --continue -- --cache --cache-location .cache/.eslintcache",
     "lint:fix": "turbo run lint --continue -- --fix --cache --cache-location .cache/.eslintcache",
+    "lint:rust": "cargo clippy --lib --manifest-path apps/atelier-desktop/src-tauri/Cargo.toml -- -D warnings",
     "lint:web": "turbo run lint --continue -F web... -- --cache --cache-location .cache/.eslintcache",
     "lint:ws": "pnpm dlx sherif@latest",
     "test": "vitest run",

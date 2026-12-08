@@ -1367,17 +1367,19 @@ fn build_preview_decisions(
         .collect()
 }
 
-fn build_preview_snapshot(
-    src_root: &str,
-    dest_root: &str,
-    direction: &str,
-) -> Result<(
+type SyncPreviewPayload = (
     Vec<SyncPreviewFile>,
     SyncPreviewSummary,
     Vec<SyncPreviewConflict>,
     Vec<SyncPreviewDecision>,
     String,
-), String> {
+);
+
+fn build_preview_snapshot(
+    src_root: &str,
+    dest_root: &str,
+    direction: &str,
+) -> Result<SyncPreviewPayload, String> {
     let (files, summary) = parse_preview_files(src_root, dest_root)?;
     let (opposite_files, _opposite_summary) = parse_preview_files(dest_root, src_root)?;
     let conflicts = collect_preview_conflicts(src_root, dest_root, &files, &opposite_files)?;
@@ -2094,7 +2096,7 @@ pub async fn test_claude_spawn(project_path: String) -> Result<String, String> {
 
     let cwd = std::path::PathBuf::from(&project_path);
     let mut child = match tokio::process::Command::new("claude")
-        .args(&[
+        .args([
             "--verbose",
             "--output-format",
             "stream-json",

@@ -30,7 +30,7 @@ pub async fn install_skill(skill_source: String) -> Result<(), String> {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let error_msg = if stderr.trim().is_empty() { stdout } else { stderr };
-        return Err(format!("{}", error_msg.trim()));
+        return Err(error_msg.trim().to_string());
     }
 
     Ok(())
@@ -61,7 +61,7 @@ pub async fn get_installed_skills() -> Result<String, String> {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let error_msg = if stderr.trim().is_empty() { stdout } else { stderr };
-        return Err(format!("{}", error_msg.trim()));
+        return Err(error_msg.trim().to_string());
     }
 
     let mut parsed_output = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -115,7 +115,7 @@ pub async fn uninstall_skill(skill_name: String) -> Result<(), String> {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let error_msg = if stderr.trim().is_empty() { stdout } else { stderr };
-        return Err(format!("{}", error_msg.trim()));
+        return Err(error_msg.trim().to_string());
     }
 
     Ok(())
@@ -130,7 +130,7 @@ pub async fn enable_skill_for_agent(skill_source: String, skill_name: String, ag
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let error_msg = if stderr.trim().is_empty() { stdout } else { stderr };
-        return Err(format!("{}", error_msg.trim()));
+        return Err(error_msg.trim().to_string());
     }
 
     Ok(())
@@ -145,7 +145,7 @@ pub async fn disable_skill_for_agent(skill_name: String, agent_name: String) -> 
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let error_msg = if stderr.trim().is_empty() { stdout } else { stderr };
-        return Err(format!("{}", error_msg.trim()));
+        return Err(error_msg.trim().to_string());
     }
 
     Ok(())
@@ -176,10 +176,10 @@ pub async fn get_detected_agents() -> Result<Vec<String>, String> {
     if home_path.join(".gemini/antigravity").exists() || home_path.join(".antigravity").exists() {
         agents.push("antigravity".to_string());
     }
-    if home_path.join(".roo").exists() || home_path.join(".vscode/extensions").read_dir().map_or(false, |mut i| i.any(|e| e.unwrap().file_name().to_string_lossy().contains("rooveterinaryinc.roo-cline"))) {
+    if home_path.join(".roo").exists() || home_path.join(".vscode/extensions").read_dir().is_ok_and(|mut i| i.any(|e| e.unwrap().file_name().to_string_lossy().contains("rooveterinaryinc.roo-cline"))) {
         agents.push("roo-code".to_string());
     }
-    if home_path.join(".cline").exists() || home_path.join(".vscode/extensions").read_dir().map_or(false, |mut i| i.any(|e| e.unwrap().file_name().to_string_lossy().contains("saoudrizwan.claude-dev"))) {
+    if home_path.join(".cline").exists() || home_path.join(".vscode/extensions").read_dir().is_ok_and(|mut i| i.any(|e| e.unwrap().file_name().to_string_lossy().contains("saoudrizwan.claude-dev"))) {
         agents.push("cline".to_string());
     }
 

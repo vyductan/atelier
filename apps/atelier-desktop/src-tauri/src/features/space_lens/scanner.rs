@@ -31,7 +31,7 @@ pub fn scan_directory(path: &Path) -> FileNode {
 }
 
 fn scan(path: &Path, seen: &Mutex<HashSet<(u64, u64)>>) -> FileNode {
-    let name = path.file_name().unwrap_or_else(|| path.as_os_str()).to_string_lossy().to_string();
+    let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().to_string();
     let path_str = path.to_string_lossy().to_string();
 
     let meta = fs::symlink_metadata(path);

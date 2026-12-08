@@ -61,7 +61,7 @@ pub(crate) fn app_name_tokens(app_name: &str, bundle_id: &str, vendor: &str) -> 
     let bid_lower = bundle_id.to_ascii_lowercase();
     let prefix = format!("{vendor}.");
     let suffix = bid_lower.strip_prefix(&prefix).unwrap_or("");
-    for part in suffix.split(|c: char| matches!(c, '.' | '-' | '_')) {
+    for part in suffix.split(['.', '-', '_']) {
         push_token(part);
         let trimmed = part.trim_end_matches(|c: char| c.is_ascii_digit());
         if trimmed != part {
@@ -215,10 +215,80 @@ pub(crate) fn looks_like_bundle_id(id: &str) -> bool {
     labels.len() >= 3 && (2..=6).contains(&tld.len()) && tld.chars().all(|c| c.is_ascii_lowercase())
 }
 
+pub(crate) fn is_ignored_bundle_id(id: &str) -> bool {
+    const IGNORED_PREFIXES: [&str; 15] = [
+        "com.apple",
+        "is.workflow",
+        "org.swift.swiftpm",
+        "org.sparkle-project.Sparkle",
+        "com.crashlytics.data",
+        "com.plausiblelabs.crashreporter",
+        "io.sentry",
+        "com.firebase.FIRInstallations",
+        "com.onevcat.Kingfisher",
+        "org.webkit.Playwright",
+        "com.google.chrome.for.testing",
+        "com.github.Electron",
+        "com.qtproject",
+        "org.chromium.Chromium",
+        "com.google.gmp.measurement",
+    ];
+    IGNORED_PREFIXES
+        .iter()
+        .any(|ignored| matches_bundle_prefix(id, ignored))
+}
+
+pub(crate) fn is_active_vendor_shared_component(
+    bundle_id: &str,
+    installed_vendors: &HashSet<String>,
+    installed_bundles: &HashSet<String>,
+) -> bool {
+    const VENDOR_SHARED_PREFIXES: [&str; 9] = [
+        "com.google.GoogleUpdater",
+        "com.google.keystone",
+        "com.google.common",
+        "com.microsoft.autoupdate",
+        "com.microsoft.autoupdate2",
+        "com.microsoft.update.agent",
+        "com.microsoft.shared",
+        "com.microsoft.oneauth",
+        "com.microsoft.entrabroker",
+    ];
+    const APP_SHARED_GROUPS: [(&str, &str); 1] = [("com.google.gemini", "com.google.GeminiMacOS")];
+
+    if installed_vendors.contains(&vendor_key(bundle_id))
+        && VENDOR_SHARED_PREFIXES
+            .iter()
+            .any(|p| matches_bundle_prefix(bundle_id, p))
+    {
+        return true;
+    }
+
+    if APP_SHARED_GROUPS.iter().any(|(group_prefix, owner_bid)| {
+        matches_bundle_prefix(bundle_id, group_prefix)
+            && installed_bundles
+                .iter()
+                .any(|b| b.eq_ignore_ascii_case(owner_bid))
+    }) {
+        return true;
+    }
+
+    if bundle_id.split('.').count() >= 3
+        && installed_bundles
+            .iter()
+            .any(|installed| matches_bundle_prefix(installed, bundle_id))
+    {
+        return true;
+    }
+
+    false
+}
+
 /// Bundle id a ~/Library entry belongs to, or None if it is not app data.
 ///   com.foo.plist / com.foo.savedState / com.foo.binarycookies -> com.foo
 ///   S8EX82NJP6.com.macpaw.CleanMyMac5 (Team ID prefix)       -> com.macpaw.CleanMyMac5
 ///   J6S6Q257EK.group.ch.protonvpn.mac (Team ID + App Group)  -> ch.protonvpn.mac
+///   group.W5364U7YZB.io.tailscale.shared (App Group + Team)  -> io.tailscale.shared
 /// Plain files without one of those suffixes are not app data.
 pub(crate) fn leftover_bundle_id(name: &str, is_dir: bool) -> Option<String> {
     let mut id = name;
@@ -233,21 +303,37 @@ pub(crate) fn leftover_bundle_id(name: &str, is_dir: bool) -> Option<String> {
     if !is_dir && !suffixed {
         return None;
     }
-    // Application Scripts / Group Containers prefix ids with the 10-char Team ID.
-    if let Some((team, rest)) = id.split_once('.') {
-        if team.len() == 10 && team.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) {
-            id = rest;
-        }
-    }
-    // App Group ids are "group.<bundle id>": the bundle id after the prefix is
-    // the app it belongs to. Left in, "group" read as a TLD and lumped 114
-    // unrelated groups into one "group.com" vendor.
+    // Application Scripts / Group Containers may prefix with a 10-char Team ID
+    // and/or `group.` / `groups.` in either order (each at most once).
     let mut app_group = false;
-    if let Some(rest) = id.strip_prefix("group.") {
-        id = rest;
-        app_group = true;
+    let mut stripped_team = false;
+    loop {
+        if !stripped_team {
+            if let Some((team, rest)) = id.split_once('.') {
+                if team.len() == 10
+                    && team
+                        .chars()
+                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+                {
+                    id = rest;
+                    stripped_team = true;
+                    continue;
+                }
+            }
+        }
+        if !app_group {
+            if let Some(rest) = id
+                .strip_prefix("group.")
+                .or_else(|| id.strip_prefix("groups."))
+            {
+                id = rest;
+                app_group = true;
+                continue;
+            }
+        }
+        break;
     }
-    if id.starts_with("com.apple.") {
+    if is_ignored_bundle_id(id) {
         return None;
     }
     // "group." already says this is app data, so a short id (app.nicegram)
@@ -263,251 +349,39 @@ pub(crate) fn leftover_bundle_id(name: &str, is_dir: bool) -> Option<String> {
     Some(id.to_string())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn leftover_names() {
-        let cases = [
-            ("com.macpaw.CleanMyMac5", true, Some("com.macpaw.CleanMyMac5")),
-            ("com.macpaw.CleanMyMac5.binarycookies", false, Some("com.macpaw.CleanMyMac5")),
-            ("S8EX82NJP6.com.macpaw.CleanMyMac4", true, Some("com.macpaw.CleanMyMac4")),
-            ("ch.protonvpn.mac.plist", false, Some("ch.protonvpn.mac")),
-            ("J6S6Q257EK.group.ch.protonvpn.mac", true, Some("ch.protonvpn.mac")),
-            ("group.app.nicegram", true, Some("app.nicegram")),
-            ("group.com.apple.notes", true, None),
-            ("com.firecore.infuse~iosmac.savedState", false, Some("com.firecore.infuse~iosmac")),
-            ("com.apple.Safari", true, None),
-            ("067D2083-4D92-4B6D-BCF4-32DA79A37F2F", true, None),
-            ("MiniLauncher", true, None),
-            ("com.foo.bar.json", false, None),
-        ];
-        for (name, dir, want) in cases {
-            assert_eq!(leftover_bundle_id(name, dir).as_deref(), want, "{name}");
+pub(crate) fn cli_binary_candidates(bundle_id: &str) -> Vec<String> {
+    const STOP_NAMES: [&str; 12] = [
+        "github",
+        "gitlab",
+        "bitbucket",
+        "sourceforge",
+        "codeberg",
+        "apple",
+        "google",
+        "microsoft",
+        "app",
+        "mac",
+        "macos",
+        "desktop",
+    ];
+    let parts: Vec<&str> = bundle_id.split('.').collect();
+    if parts.len() < 3 {
+        return Vec::new();
+    }
+    let last = parts[parts.len() - 1].to_ascii_lowercase();
+    if last == "cli" {
+        let tool = parts[parts.len() - 2].to_ascii_lowercase();
+        if tool.len() >= 2 && !STOP_NAMES.contains(&tool.as_str()) {
+            return vec![tool.clone(), format!("{tool}-cli")];
+        }
+    } else if let Some(prefix) = last.strip_suffix("-cli").or_else(|| last.strip_suffix("_cli")) {
+        if prefix.len() >= 2 && !STOP_NAMES.contains(&prefix) {
+            return vec![last.clone(), prefix.to_string()];
         }
     }
-
-    #[test]
-    fn bundle_id_shapes() {
-        for ok in [
-            "com.vercel.cli",
-            "ch.protonvpn.mac",
-            "net.xmind.vana.app.preview",
-            "dev.zed.Zed",
-            "de.appsolute.MAMP",
-        ] {
-            assert!(looks_like_bundle_id(ok), "{ok}");
-        }
-        for no in ["Code", "node_modules", "v1.2", "Foo.Bar.baz", "ch.mac", "a..b.c", "toolong.x.y"] {
-            assert!(!looks_like_bundle_id(no), "{no}");
-        }
-    }
-
-    #[test]
-    fn bundle_prefix_and_app_root_matching() {
-        assert!(matches_bundle_prefix("com.foo.app", "com.foo.app"));
-        assert!(matches_bundle_prefix("COM.FOO.APP.agent", "com.foo.app"));
-        assert!(!matches_bundle_prefix("com.foo.appbar", "com.foo.app"));
-        assert!(!matches_bundle_prefix("com.foo.app", ""));
-
-        assert_eq!(
-            app_bundle_prefix("/Applications/Kiri.app/Contents/MacOS/kiri"),
-            Some("/Applications/Kiri.app")
-        );
-        assert_eq!(
-            app_bundle_prefix("/Library/Audio/Plug-Ins/HAL/ARK.driver/Contents/Resources/Audio Routing Kit (ARK).app/Contents/MacOS/arkaudiod"),
-            Some("/Library/Audio/Plug-Ins/HAL/ARK.driver/Contents/Resources/Audio Routing Kit (ARK).app")
-        );
-        assert_eq!(app_bundle_prefix("/usr/bin/python3"), None);
-    }
-
-    #[test]
-    fn launch_plist_leftover_filtering() {
-        let installed_bundles: HashSet<String> = ["dev.kiri.app", "com.docker.docker"]
-            .into_iter()
-            .map(str::to_string)
-            .collect();
-        let installed_apps: HashSet<String> = ["/Applications/Kiri.app", "/Applications/Docker.app"]
-            .into_iter()
-            .map(str::to_string)
-            .collect();
-
-        // 1. Installed AssociatedBundleIdentifiers -> skipped
-        let mut dict_assoc = plist::Dictionary::new();
-        dict_assoc.insert(
-            "AssociatedBundleIdentifiers".into(),
-            Value::Array(vec![Value::String("dev.kiri.app".into())]),
-        );
-        dict_assoc.insert(
-            "ProgramArguments".into(),
-            Value::Array(vec![Value::String("/opt/homebrew/bin/kiri".into())]),
-        );
-        assert_eq!(
-            launch_plist_leftover_bundle_id(
-                "dev.kiri.daemon.plist",
-                Some(&dict_assoc),
-                &installed_bundles,
-                &installed_apps,
-            ),
-            None
-        );
-
-        // 2. Installed .app Program -> skipped
-        let mut dict_prog = plist::Dictionary::new();
-        dict_prog.insert(
-            "Program".into(),
-            Value::String("/Applications/Docker.app/Contents/MacOS/Docker".into()),
-        );
-        assert_eq!(
-            launch_plist_leftover_bundle_id(
-                "com.docker.helper.plist",
-                Some(&dict_prog),
-                &installed_bundles,
-                &installed_apps,
-            ),
-            None
-        );
-
-        // 3. System shell/python script without AssociatedBundleIdentifiers -> skipped
-        let mut dict_script = plist::Dictionary::new();
-        dict_script.insert(
-            "ProgramArguments".into(),
-            Value::Array(vec![
-                Value::String("/usr/bin/python3".into()),
-                Value::String("/Users/test/bin/gate.py".into()),
-            ]),
-        );
-        assert_eq!(
-            launch_plist_leftover_bundle_id(
-                "com.vyductan.vdt-gate.plist",
-                Some(&dict_script),
-                &installed_bundles,
-                &installed_apps,
-            ),
-            None
-        );
-
-        // 4. Rogue Amoeba arkaudiod (not in /Applications) -> caught
-        let mut dict_ark = plist::Dictionary::new();
-        dict_ark.insert(
-            "AssociatedBundleIdentifiers".into(),
-            Value::String("com.rogueamoeba.arkaudiod".into()),
-        );
-        dict_ark.insert(
-            "Program".into(),
-            Value::String("/Library/Audio/Plug-Ins/HAL/ARK.driver/Contents/Resources/Audio Routing Kit (ARK).app/Contents/MacOS/arkaudiod".into()),
-        );
-        assert_eq!(
-            launch_plist_leftover_bundle_id(
-                "com.rogueamoeba.arkaudiod.plist",
-                Some(&dict_ark),
-                &installed_bundles,
-                &installed_apps,
-            )
-            .as_deref(),
-            Some("com.rogueamoeba.arkaudiod")
-        );
-
-        // 5. PrivilegedHelper daemon -> caught
-        let mut dict_helper = plist::Dictionary::new();
-        dict_helper.insert(
-            "Program".into(),
-            Value::String("/Library/PrivilegedHelperTools/com.oldapp.Helper".into()),
-        );
-        assert_eq!(
-            launch_plist_leftover_bundle_id(
-                "com.oldapp.Helper.plist",
-                Some(&dict_helper),
-                &installed_bundles,
-                &installed_apps,
-            )
-            .as_deref(),
-            Some("com.oldapp.Helper")
-        );
-
-        // 6. Deleted .app launch agent -> caught
-        let mut dict_deleted = plist::Dictionary::new();
-        dict_deleted.insert(
-            "Program".into(),
-            Value::String("/Applications/Deleted.app/Contents/MacOS/Helper".into()),
-        );
-        assert_eq!(
-            launch_plist_leftover_bundle_id(
-                "com.deleted.agent.plist",
-                Some(&dict_deleted),
-                &installed_bundles,
-                &installed_apps,
-            )
-            .as_deref(),
-            Some("com.deleted.agent")
-        );
-    }
-
-    #[test]
-    fn vendor_key_matches_standard_and_hosting_namespaces() {
-        assert_eq!(vendor_key("com.teamviewer.Helper"), "com.teamviewer");
-        assert_eq!(vendor_key("com.github.wez.wezterm"), "com.github.wez");
-        assert_eq!(vendor_key("dev.vyductan.atelier"), "dev.vyductan");
-    }
-
-    #[test]
-    fn system_component_owner_handles_sole_vendor_and_multi_vendor_tokens() {
-        let summary = |name: &str, bundle_id: &str| InstalledAppSummary {
-            name: name.to_string(),
-            path: format!("/Applications/{name}.app"),
-            bundle_id: bundle_id.to_string(),
-            vendor: vendor_key(bundle_id),
-            embedded_ids: Vec::new(),
-        };
-
-        let installed = vec![
-            summary("TeamViewer", "com.teamviewer.TeamViewer"),
-            summary("Microsoft Teams", "com.microsoft.teams2"),
-            summary("OneDrive", "com.microsoft.OneDrive-mac"),
-            summary("Code", "com.microsoft.VSCode"),
-        ];
-
-        assert_eq!(
-            system_component_owner("com.teamviewer.Helper", &installed)
-                .map(|a| a.bundle_id.as_str()),
-            Some("com.teamviewer.TeamViewer")
-        );
-        assert_eq!(
-            system_component_owner("com.teamviewer.UninstallerHelper", &installed)
-                .map(|a| a.bundle_id.as_str()),
-            Some("com.teamviewer.TeamViewer")
-        );
-        assert_eq!(
-            system_component_owner("com.teamviewer.remoteaudiodriver", &installed)
-                .map(|a| a.bundle_id.as_str()),
-            Some("com.teamviewer.TeamViewer")
-        );
-
-        assert_eq!(
-            system_component_owner("com.microsoft.MSTeamsAudioDevice", &installed)
-                .map(|a| a.bundle_id.as_str()),
-            Some("com.microsoft.teams2")
-        );
-        assert_eq!(
-            system_component_owner("com.microsoft.office.licensingV3.helper", &installed)
-                .map(|a| a.bundle_id.as_str()),
-            None
-        );
-        assert_eq!(
-            system_component_owner("com.microsoft.autoupdate.helper", &installed)
-                .map(|a| a.bundle_id.as_str()),
-            None
-        );
-
-        assert_eq!(
-            system_component_owner("com.docker.vmnetd", &installed).map(|a| a.bundle_id.as_str()),
-            None
-        );
-        assert_eq!(
-            system_component_owner("com.rogueamoeba.ARK.driver", &installed)
-                .map(|a| a.bundle_id.as_str()),
-            None
-        );
-    }
+    Vec::new()
 }
+
+#[cfg(test)]
+#[path = "ownership_tests.rs"]
+mod tests;

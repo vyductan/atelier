@@ -87,7 +87,7 @@ fn scan_inner(path: &Path, scan_root: &Path) -> Vec<ProjectGarbage> {
     let mut results = Vec::new();
     let name = path
         .file_name()
-        .unwrap_or_else(|| path.as_os_str())
+        .unwrap_or(path.as_os_str())
         .to_string_lossy()
         .to_string();
 

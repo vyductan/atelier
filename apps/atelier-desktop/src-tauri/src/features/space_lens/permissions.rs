@@ -15,7 +15,7 @@ pub enum Access {
 
 /// Folders only Full Disk Access can list. Reading one tells us the answer;
 /// a missing folder says nothing, so try the next.
-fn probe() -> Access {
+pub(crate) fn probe() -> Access {
     let Ok(home) = std::env::var("HOME") else { return Access::Unknown };
     for rel in ["Library/Safari", "Library/Mail", "Library/Containers/com.apple.Safari"] {
         match std::fs::read_dir(format!("{home}/{rel}")) {

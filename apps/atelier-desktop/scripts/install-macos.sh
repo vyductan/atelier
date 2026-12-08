@@ -42,6 +42,7 @@ ditto "$BUNDLE" "$DEST"
 
 codesign --force --deep --sign "$SIGN_IDENTITY" --identifier "$APP_ID" "$DEST"
 codesign --verify --deep --strict "$DEST"
+echo "Installed & verified $DEST ($APP_ID)"
 
 if [ "$OPEN_AFTER" = true ]; then
   open "$DEST"

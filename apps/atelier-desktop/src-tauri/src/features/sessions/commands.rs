@@ -878,42 +878,40 @@ pub async fn read_session_messages(session_path: String) -> Result<Vec<serde_jso
     let reader = BufReader::new(file);
     let mut messages = Vec::new();
 
-    for line in reader.lines() {
-        if let Ok(line) = line {
-            if let Ok(json) = serde_json::from_str::<Value>(&line) {
-                let msg_type = json.get("type").and_then(|t| t.as_str());
-                // Stream-JSON format: {"type":"user"|"assistant","message":{...}}
-                if matches!(msg_type, Some("user") | Some("assistant")) {
-                    if let Some(msg) = json.get("message") {
-                        let mut message = msg.clone();
+    for line in reader.lines().map_while(Result::ok) {
+        if let Ok(json) = serde_json::from_str::<Value>(&line) {
+            let msg_type = json.get("type").and_then(|t| t.as_str());
+            // Stream-JSON format: {"type":"user"|"assistant","message":{...}}
+            if matches!(msg_type, Some("user") | Some("assistant")) {
+                if let Some(msg) = json.get("message") {
+                    let mut message = msg.clone();
 
-                        if let Some(object) = message.as_object_mut() {
-                            if let Some(is_meta) = json.get("isMeta") {
-                                object.insert("isMeta".to_string(), is_meta.clone());
-                            }
-                            if let Some(is_compact_summary) = json.get("isCompactSummary") {
-                                object.insert(
-                                    "isCompactSummary".to_string(),
-                                    is_compact_summary.clone(),
-                                );
-                            }
-                            if let Some(is_visible_in_transcript_only) =
-                                json.get("isVisibleInTranscriptOnly")
-                            {
-                                object.insert(
-                                    "isVisibleInTranscriptOnly".to_string(),
-                                    is_visible_in_transcript_only.clone(),
-                                );
-                            }
+                    if let Some(object) = message.as_object_mut() {
+                        if let Some(is_meta) = json.get("isMeta") {
+                            object.insert("isMeta".to_string(), is_meta.clone());
                         }
-
-                        messages.push(message);
+                        if let Some(is_compact_summary) = json.get("isCompactSummary") {
+                            object.insert(
+                                "isCompactSummary".to_string(),
+                                is_compact_summary.clone(),
+                            );
+                        }
+                        if let Some(is_visible_in_transcript_only) =
+                            json.get("isVisibleInTranscriptOnly")
+                        {
+                            object.insert(
+                                "isVisibleInTranscriptOnly".to_string(),
+                                is_visible_in_transcript_only.clone(),
+                            );
+                        }
                     }
+
+                    messages.push(message);
                 }
-                // Legacy flat format: {"role":"user"|"assistant","content":...}
-                else if json.get("role").is_some() {
-                    messages.push(json);
-                }
+            }
+            // Legacy flat format: {"role":"user"|"assistant","content":...}
+            else if json.get("role").is_some() {
+                messages.push(json);
             }
         }
     }
@@ -928,12 +926,10 @@ pub async fn get_session_cwd(session_path: String) -> Result<Option<String>, Str
         .map_err(|e| format!("Failed to open session file: {}", e))?;
 
     let reader = BufReader::new(file);
-    for line in reader.lines() {
-        if let Ok(line) = line {
-            if let Ok(json) = serde_json::from_str::<Value>(&line) {
-                if let Some(cwd) = json.get("cwd").and_then(|c| c.as_str()) {
-                    return Ok(Some(cwd.to_string()));
-                }
+    for line in reader.lines().map_while(Result::ok) {
+        if let Ok(json) = serde_json::from_str::<Value>(&line) {
+            if let Some(cwd) = json.get("cwd").and_then(|c| c.as_str()) {
+                return Ok(Some(cwd.to_string()));
             }
         }
     }

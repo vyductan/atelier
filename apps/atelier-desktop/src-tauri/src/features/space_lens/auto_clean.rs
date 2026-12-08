@@ -251,7 +251,7 @@ pub fn run_if_due(dir: &Path) -> Option<AutoCleanReport> {
     }
     let due = config
         .last_run
-        .map_or(true, |t| now_secs().saturating_sub(t) >= DAY_SECS);
+        .is_none_or(|t| now_secs().saturating_sub(t) >= DAY_SECS);
     if !due {
         return None;
     }

@@ -6,22 +6,37 @@ use rayon::prelude::*;
 use std::time::SystemTime;
 
 use super::ownership::{
-    launch_plist_leftover_bundle_id, leftover_bundle_id, looks_like_bundle_id,
-    matches_bundle_prefix, plist_associated_bundle_ids, plist_program_path,
-    privileged_helper_bundle_id, system_component_owner, vendor_key, InstalledAppSummary,
+    cli_binary_candidates, is_active_vendor_shared_component, launch_plist_leftover_bundle_id,
+    leftover_bundle_id, looks_like_bundle_id, matches_bundle_prefix, plist_associated_bundle_ids,
+    plist_program_path, privileged_helper_bundle_id, system_component_owner, vendor_key,
+    InstalledAppSummary,
 };
 
 struct ScanRoots {
     system_root: PathBuf,
     home_dir: PathBuf,
+    extra_bin_dirs: Vec<PathBuf>,
 }
 
 impl ScanRoots {
     fn live() -> Self {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/Users/vyductan".to_string());
+        let extra_bin_dirs = std::env::var_os("PATH")
+            .map(|p| std::env::split_paths(&p).collect())
+            .unwrap_or_default();
         Self {
             system_root: PathBuf::from("/"),
             home_dir: PathBuf::from(home),
+            extra_bin_dirs,
+        }
+    }
+
+    #[cfg(test)]
+    fn for_test(system_root: PathBuf, home_dir: PathBuf) -> Self {
+        Self {
+            system_root,
+            home_dir,
+            extra_bin_dirs: Vec::new(),
         }
     }
 
@@ -39,6 +54,94 @@ impl ScanRoots {
     fn system_library(&self, rel: &str) -> PathBuf {
         self.system_root.join("Library").join(rel)
     }
+
+    fn cli_bin_dirs(&self) -> Vec<PathBuf> {
+        let mut seen = std::collections::HashSet::new();
+        let mut dirs = Vec::new();
+        let mut push_dir = |dir: PathBuf| {
+            if dir.is_dir() && seen.insert(dir.clone()) {
+                dirs.push(dir);
+            }
+        };
+
+        for dir in &self.extra_bin_dirs {
+            push_dir(dir.clone());
+        }
+        for rel in [
+            "opt/homebrew/bin",
+            "opt/homebrew/sbin",
+            "usr/local/bin",
+            "usr/local/sbin",
+            "usr/bin",
+        ] {
+            push_dir(self.system_root.join(rel));
+        }
+        for rel in [
+            "Library/pnpm/bin",
+            "Library/pnpm",
+            ".local/bin",
+            "bin",
+            ".cargo/bin",
+            ".bun/bin",
+            ".volta/bin",
+            ".npm-global/bin",
+            ".yarn/bin",
+            ".asdf/shims",
+            ".mise/shims",
+            ".local/share/mise/shims",
+            ".nodenv/shims",
+            ".pyenv/shims",
+            ".rbenv/shims",
+            "go/bin",
+            ".dotnet/tools",
+        ] {
+            push_dir(self.home_dir.join(rel));
+        }
+
+        if let Ok(entries) = fs::read_dir(self.home_dir.join(".nvm/versions/node")) {
+            for entry in entries.flatten() {
+                push_dir(entry.path().join("bin"));
+            }
+        }
+        for rel in [
+            "Library/Application Support/fnm/node-versions",
+            ".local/share/fnm/node-versions",
+        ] {
+            if let Ok(entries) = fs::read_dir(self.home_dir.join(rel)) {
+                for entry in entries.flatten() {
+                    push_dir(entry.path().join("installation/bin"));
+                }
+            }
+        }
+
+        dirs
+    }
+}
+
+fn has_installed_cli_binary(bundle_id: &str, bin_dirs: &[PathBuf]) -> bool {
+    let candidates = cli_binary_candidates(bundle_id);
+    if candidates.is_empty() {
+        return false;
+    }
+    for dir in bin_dirs {
+        for name in &candidates {
+            let Ok(meta) = fs::metadata(dir.join(name)) else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if (meta.permissions().mode() & 0o111) == 0 {
+                    continue;
+                }
+            }
+            return true;
+        }
+    }
+    false
 }
 
 #[derive(Serialize)]
@@ -64,43 +167,34 @@ pub async fn get_installed_apps() -> Result<Vec<AppInfo>, String> {
 fn installed_apps() -> Result<Vec<AppInfo>, String> {
     let mut apps = Vec::new();
     let apps_dir = Path::new("/Applications");
-    
+
     if let Ok(entries) = fs::read_dir(apps_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_dir() && path.extension().map_or(false, |ext| ext == "app") {
-                let info_plist = path.join("Contents/Info.plist");
-                if info_plist.exists() {
-                    if let Ok(Value::Dictionary(dict)) = plist::from_file(&info_plist) {
-                        let bundle_id = dict.get("CFBundleIdentifier")
-                            .and_then(|v| v.as_string())
-                            .unwrap_or("");
-                            
-                        let name = dict.get("CFBundleName")
-                            .and_then(|v| v.as_string())
-                            .unwrap_or_else(|| {
-                                path.file_stem()
-                                    .and_then(|s| s.to_str())
-                                    .unwrap_or("Unknown")
-                            });
-                            
-                        if !bundle_id.is_empty() {
-                            let last_accessed = fs::metadata(&path)
-                                .and_then(|m| m.accessed())
-                                .unwrap_or_else(|_| SystemTime::now())
-                                .duration_since(SystemTime::UNIX_EPOCH)
-                                .unwrap_or_default()
-                                .as_secs();
+            if path.is_dir() && path.extension().is_some_and(|ext| ext == "app") {
+                if let Some((dict, is_wrapped)) = read_app_bundle_info(&path) {
+                    let bundle_id = dict
+                        .get("CFBundleIdentifier")
+                        .and_then(|v| v.as_string())
+                        .unwrap_or("");
 
-                            apps.push(AppInfo {
-                                name: name.to_string(),
-                                path: path.to_string_lossy().to_string(),
-                                bundle_id: bundle_id.to_string(),
-                                size: 0,
-                                kind: "Application".to_string(),
-                                last_accessed,
-                            });
-                        }
+                    if !bundle_id.is_empty() {
+                        let name = app_display_name(&dict, &path, is_wrapped);
+                        let last_accessed = fs::metadata(&path)
+                            .and_then(|m| m.accessed())
+                            .unwrap_or_else(|_| SystemTime::now())
+                            .duration_since(SystemTime::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs();
+
+                        apps.push(AppInfo {
+                            name,
+                            path: path.to_string_lossy().to_string(),
+                            bundle_id: bundle_id.to_string(),
+                            size: 0,
+                            kind: "Application".to_string(),
+                            last_accessed,
+                        });
                     }
                 }
             }
@@ -248,6 +342,31 @@ fn app_files_in(
         }
     }
 
+    for dir_path in [
+        roots.user_library("Group Containers"),
+        roots.user_library("Application Scripts"),
+    ] {
+        if let Ok(entries) = fs::read_dir(&dir_path) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let file_name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
+                let Some(entry_bid) = leftover_bundle_id(&file_name, path.is_dir()) else {
+                    continue;
+                };
+                if bundle_ids
+                    .iter()
+                    .any(|bid| entry_bid.eq_ignore_ascii_case(bid))
+                {
+                    push_library_file(&mut files, &path, None);
+                }
+            }
+        }
+    }
+
     let app_prefix = app_path.map(|ap| format!("{}/", ap.trim_end_matches('/')));
     let installed_apps = scan_installed_app_summaries_in(roots);
     let owned_by_this_app = |candidate: &str| {
@@ -345,6 +464,8 @@ pub(crate) fn scan_leftovers() -> Vec<LeftoverApp> {
 
 fn scan_leftovers_in(roots: &ScanRoots) -> Vec<LeftoverApp> {
     let installed_apps = scan_installed_app_summaries_in(roots);
+    let installed_vendors: std::collections::HashSet<String> =
+        installed_apps.iter().map(|a| a.vendor.clone()).collect();
     let mut installed_bundles = std::collections::HashSet::new();
     let mut installed_app_paths = std::collections::HashSet::new();
     for app in &installed_apps {
@@ -367,8 +488,13 @@ fn scan_leftovers_in(roots: &ScanRoots) -> Vec<LeftoverApp> {
         roots.user_library("HTTPStorages"),
         // Script folders of sandboxed apps and their extensions.
         roots.user_library("Application Scripts"),
+        // App Group shared containers (Team ID / `group.` prefixes).
+        roots.user_library("Group Containers"),
     ];
 
+    let cli_bin_dirs = roots.cli_bin_dirs();
+    let mut cli_installed_cache: std::collections::HashMap<String, bool> =
+        std::collections::HashMap::new();
     let mut all_leftover_files: Vec<(String, LibraryFile)> = Vec::new();
 
     for dir_path in &paths_to_check {
@@ -385,8 +511,20 @@ fn scan_leftovers_in(roots: &ScanRoots) -> Vec<LeftoverApp> {
                     continue;
                 };
 
+                let is_installed_cli = *cli_installed_cache
+                    .entry(bundle_id.clone())
+                    .or_insert_with(|| has_installed_cli_binary(&bundle_id, &cli_bin_dirs));
+                let is_shared_vendor = is_active_vendor_shared_component(
+                    &bundle_id,
+                    &installed_vendors,
+                    &installed_bundles,
+                );
+
                 // Verification of unused bundles
-                if !installed_bundles.contains(&bundle_id) {
+                if !installed_bundles.contains(&bundle_id)
+                    && !is_installed_cli
+                    && !is_shared_vendor
+                {
                     // Vanished or unreadable since read_dir: skip, don't panic.
                     let Ok(meta) = fs::metadata(&path) else {
                         continue;
@@ -447,7 +585,13 @@ fn scan_leftovers_in(roots: &ScanRoots) -> Vec<LeftoverApp> {
                 ) else {
                     continue;
                 };
-                if is_system_dir && system_component_owner(&bundle_id, &installed_apps).is_some() {
+                if (is_system_dir && system_component_owner(&bundle_id, &installed_apps).is_some())
+                    || is_active_vendor_shared_component(
+                        &bundle_id,
+                        &installed_vendors,
+                        &installed_bundles,
+                    )
+                {
                     continue;
                 }
                 let Ok(meta) = fs::metadata(&path) else {
@@ -486,6 +630,11 @@ fn scan_leftovers_in(roots: &ScanRoots) -> Vec<LeftoverApp> {
             };
             if installed_bundles.contains(&bundle_id)
                 || system_component_owner(&bundle_id, &installed_apps).is_some()
+                || is_active_vendor_shared_component(
+                    &bundle_id,
+                    &installed_vendors,
+                    &installed_bundles,
+                )
             {
                 continue;
             }
@@ -519,6 +668,11 @@ fn scan_leftovers_in(roots: &ScanRoots) -> Vec<LeftoverApp> {
             };
             if installed_bundles.contains(&bundle_id)
                 || system_component_owner(&bundle_id, &installed_apps).is_some()
+                || is_active_vendor_shared_component(
+                    &bundle_id,
+                    &installed_vendors,
+                    &installed_bundles,
+                )
             {
                 continue;
             }
@@ -631,6 +785,39 @@ pub async fn get_app_icon_base64(app_path: String) -> Result<String, String> {
 }
 
 
+fn read_app_bundle_info(app_path: &Path) -> Option<(plist::Dictionary, bool)> {
+    if let Some(dict) = read_plist_dict(&app_path.join("Contents/Info.plist")) {
+        return Some((dict, false));
+    }
+    read_plist_dict(&app_path.join("WrappedBundle/Info.plist")).map(|dict| (dict, true))
+}
+
+fn app_display_name(dict: &plist::Dictionary, app_path: &Path, is_wrapped: bool) -> String {
+    let fallback_name = || {
+        app_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Unknown")
+            .to_string()
+    };
+    if is_wrapped {
+        for key in ["CFBundleDisplayName", "CFBundleName"] {
+            if let Some(name) = dict
+                .get(key)
+                .and_then(|v| v.as_string())
+                .filter(|s| !s.is_empty())
+            {
+                return name.to_string();
+            }
+        }
+        return fallback_name();
+    }
+    dict.get("CFBundleName")
+        .and_then(|v| v.as_string())
+        .map(str::to_string)
+        .unwrap_or_else(fallback_name)
+}
+
 fn scan_installed_app_summaries_in(roots: &ScanRoots) -> Vec<InstalledAppSummary> {
     let mut apps = Vec::new();
     for apps_dir in roots.applications_dirs() {
@@ -642,7 +829,7 @@ fn scan_installed_app_summaries_in(roots: &ScanRoots) -> Vec<InstalledAppSummary
             if !path.is_dir() || path.extension().and_then(|e| e.to_str()) != Some("app") {
                 continue;
             }
-            let Some(dict) = read_plist_dict(&path.join("Contents/Info.plist")) else {
+            let Some((dict, is_wrapped)) = read_app_bundle_info(&path) else {
                 continue;
             };
             let Some(bundle_id) = dict.get("CFBundleIdentifier").and_then(|v| v.as_string()) else {
@@ -651,16 +838,7 @@ fn scan_installed_app_summaries_in(roots: &ScanRoots) -> Vec<InstalledAppSummary
             if bundle_id.is_empty() {
                 continue;
             }
-            let fallback_name = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("Unknown")
-                .to_string();
-            let name = dict
-                .get("CFBundleName")
-                .and_then(|v| v.as_string())
-                .map(str::to_string)
-                .unwrap_or(fallback_name);
+            let name = app_display_name(&dict, &path, is_wrapped);
             apps.push(InstalledAppSummary {
                 name,
                 path: path.to_string_lossy().trim_end_matches('/').to_string(),
@@ -674,11 +852,12 @@ fn scan_installed_app_summaries_in(roots: &ScanRoots) -> Vec<InstalledAppSummary
 }
 
 fn embedded_bundle_ids(app_path: &Path) -> Vec<String> {
-    const SUBDIRS: [&str; 4] = [
+    const SUBDIRS: [&str; 5] = [
         "Contents/Library/LoginItems",
         "Contents/PlugIns",
         "Contents/XPCServices",
         "Contents/Library/SystemExtensions",
+        "WrappedBundle/PlugIns",
     ];
     let mut ids = Vec::new();
     for subdir in SUBDIRS {
@@ -690,7 +869,9 @@ fn embedded_bundle_ids(app_path: &Path) -> Vec<String> {
             if !entry_path.is_dir() {
                 continue;
             }
-            if let Some(dict) = read_plist_dict(&entry_path.join("Contents/Info.plist")) {
+            let dict = read_plist_dict(&entry_path.join("Contents/Info.plist"))
+                .or_else(|| read_plist_dict(&entry_path.join("Info.plist")));
+            if let Some(dict) = dict {
                 if let Some(bid) = dict.get("CFBundleIdentifier").and_then(|v| v.as_string()) {
                     if !bid.is_empty() && !ids.iter().any(|existing| existing == bid) {
                         ids.push(bid.to_string());
@@ -728,327 +909,5 @@ fn hal_driver_bundle_id(bundle_path: &Path) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn write_info_plist(bundle_root: &Path, bundle_id: &str, name: Option<&str>) {
-        let contents = bundle_root.join("Contents");
-        fs::create_dir_all(&contents).unwrap();
-        let mut dict = plist::Dictionary::new();
-        dict.insert("CFBundleIdentifier".into(), Value::String(bundle_id.into()));
-        if let Some(n) = name {
-            dict.insert("CFBundleName".into(), Value::String(n.into()));
-        }
-        Value::Dictionary(dict)
-            .to_file_xml(contents.join("Info.plist"))
-            .unwrap();
-    }
-
-    #[test]
-    fn privileged_helper_and_hal_driver_detection() {
-        assert_eq!(
-            privileged_helper_bundle_id("com.daisydiskapp.DaisyDiskStandAlone.AdminHelper").as_deref(),
-            Some("com.daisydiskapp.DaisyDiskStandAlone.AdminHelper")
-        );
-        assert_eq!(privileged_helper_bundle_id("com.apple.something"), None);
-        assert_eq!(privileged_helper_bundle_id("random-binary"), None);
-
-        let nanos = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let tmp_root = std::env::temp_dir().join(format!("space_lens_hal_test_{nanos}"));
-        write_info_plist(&tmp_root.join("ARK.driver"), "com.rogueamoeba.ARK.driver", None);
-
-        assert_eq!(
-            hal_driver_bundle_id(&tmp_root.join("ARK.driver")).as_deref(),
-            Some("com.rogueamoeba.ARK.driver")
-        );
-
-        // com.apple.* driver should be ignored
-        write_info_plist(&tmp_root.join("Parrot.driver"), "com.apple.audio.ParrotAudioPlugin", None);
-        assert_eq!(hal_driver_bundle_id(&tmp_root.join("Parrot.driver")), None);
-
-        let _ = fs::remove_dir_all(&tmp_root);
-    }
-
-    #[test]
-    fn embedded_bundle_ids_reads_embedded_components_only() {
-        let nanos = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let tmp_root = std::env::temp_dir().join(format!("space_lens_embedded_test_{nanos}"));
-        let app_dir = tmp_root.join("AltServer.app");
-
-        let entries = [
-            (
-                "Contents/Library/LoginItems/LaunchAtLoginHelper.app",
-                "com.rileytestut.AltServer-LaunchAtLoginHelper",
-            ),
-            (
-                "Contents/PlugIns/Widget.appex",
-                "com.rileytestut.AltServer.Widget",
-            ),
-            ("Contents/XPCServices/AltXPC.xpc", "com.rileytestut.AltXPC"),
-            (
-                "Contents/Frameworks/Sparkle.framework",
-                "org.sparkle-project.Sparkle",
-            ),
-        ];
-
-        for (rel_bundle, bid) in entries {
-            write_info_plist(&app_dir.join(rel_bundle), bid, None);
-        }
-
-        let found = embedded_bundle_ids(&app_dir);
-        assert_eq!(
-            found,
-            vec![
-                "com.rileytestut.AltServer-LaunchAtLoginHelper",
-                "com.rileytestut.AltServer.Widget",
-                "com.rileytestut.AltXPC",
-            ]
-        );
-
-        let _ = fs::remove_dir_all(&tmp_root);
-    }
-
-    #[test]
-    fn scan_leftovers_and_app_files_symmetry() {
-        let nanos = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let tmp_root = std::env::temp_dir().join(format!("space_lens_symmetry_test_{nanos}"));
-        let roots = ScanRoots {
-            system_root: tmp_root.join("sys"),
-            home_dir: tmp_root.join("home"),
-        };
-
-        // 1. AltServer + embedded LaunchAtLoginHelper
-        let altserver = roots.system_root.join("Applications/AltServer.app");
-        write_info_plist(&altserver, "com.rileytestut.AltServer", Some("AltServer"));
-        write_info_plist(
-            &altserver.join("Contents/Library/LoginItems/LaunchAtLoginHelper.app"),
-            "com.rileytestut.AltServer-LaunchAtLoginHelper",
-            None,
-        );
-        let alt_container = roots.user_library("Containers/com.rileytestut.AltServer-LaunchAtLoginHelper");
-        let alt_scripts = roots.user_library("Application Scripts/com.rileytestut.AltServer-LaunchAtLoginHelper");
-        fs::create_dir_all(&alt_container).unwrap();
-        fs::create_dir_all(&alt_scripts).unwrap();
-
-        // 2. TeamViewer (sole vendor app) + system helper/daemon/HAL driver
-        let teamviewer = roots.system_root.join("Applications/TeamViewer.app");
-        write_info_plist(&teamviewer, "com.teamviewer.TeamViewer", Some("TeamViewer"));
-        let tv_helper = roots.system_library("PrivilegedHelperTools/com.teamviewer.Helper");
-        let tv_daemon = roots.system_library("LaunchDaemons/com.teamviewer.Helper.plist");
-        let tv_driver = roots.system_library("Audio/Plug-Ins/HAL/TVRemoteAudio.driver");
-        fs::create_dir_all(tv_helper.parent().unwrap()).unwrap();
-        fs::write(&tv_helper, b"helper").unwrap();
-        fs::create_dir_all(tv_daemon.parent().unwrap()).unwrap();
-        Value::Dictionary(plist::Dictionary::new()).to_file_xml(&tv_daemon).unwrap();
-        write_info_plist(&tv_driver, "com.teamviewer.remoteaudiodriver", None);
-
-        // 3. Microsoft Teams + OneDrive (multi-app vendor) + Teams HAL driver + Office helper + Classic Teams leftover
-        let teams = roots.system_root.join("Applications/Microsoft Teams.app");
-        write_info_plist(&teams, "com.microsoft.teams2", Some("Microsoft Teams"));
-        let onedrive = roots.system_root.join("Applications/OneDrive.app");
-        write_info_plist(&onedrive, "com.microsoft.OneDrive-mac", Some("OneDrive"));
-        let teams_driver = roots.system_library("Audio/Plug-Ins/HAL/MSTeamsAudioDevice.driver");
-        write_info_plist(&teams_driver, "com.microsoft.MSTeamsAudioDevice", None);
-        let office_helper = roots.system_library("PrivilegedHelperTools/com.microsoft.office.licensingV3.helper");
-        fs::write(&office_helper, b"office").unwrap();
-        let classic_teams = roots.user_library("Application Scripts/UBF8T346G9.com.microsoft.teams");
-        fs::create_dir_all(&classic_teams).unwrap();
-
-        // 4. Atelier (sole dev.vyductan app) + personal user LaunchAgent voice-agent
-        let atelier = roots.system_root.join("Applications/Atelier.app");
-        write_info_plist(&atelier, "dev.vyductan.atelier", Some("Atelier"));
-        let voice_agent = roots.user_library("LaunchAgents/dev.vyductan.voice-agent.plist");
-        fs::create_dir_all(voice_agent.parent().unwrap()).unwrap();
-        let mut va_dict = plist::Dictionary::new();
-        va_dict.insert("Program".into(), Value::String("/Users/test/bin/voice-agent".into()));
-        Value::Dictionary(va_dict).to_file_xml(&voice_agent).unwrap();
-
-        // 5. Uninstalled leftovers: Docker helper & Rogue Amoeba HAL driver
-        let docker_helper = roots.system_library("PrivilegedHelperTools/com.docker.vmnetd");
-        fs::write(&docker_helper, b"docker").unwrap();
-        let ark_driver = roots.system_library("Audio/Plug-Ins/HAL/ARK.driver");
-        write_info_plist(&ark_driver, "com.rogueamoeba.ARK.driver", None);
-
-        let leftovers = scan_leftovers_in(&roots);
-        let leftover_ids: Vec<&str> = leftovers.iter().map(|g| g.bundle_id.as_str()).collect();
-
-        // Owned items must NOT be reported as leftovers.
-        for owned in [
-            "com.rileytestut.AltServer-LaunchAtLoginHelper",
-            "com.teamviewer.Helper",
-            "com.teamviewer.remoteaudiodriver",
-            "com.microsoft.MSTeamsAudioDevice",
-        ] {
-            assert!(!leftover_ids.contains(&owned), "unexpected leftover {owned}: {leftover_ids:?}");
-        }
-
-        // True leftovers and user LaunchAgents must remain in leftovers.
-        for expected in [
-            "com.microsoft.office.licensingV3.helper",
-            "com.microsoft.teams",
-            "dev.vyductan.voice-agent",
-            "com.docker.vmnetd",
-            "com.rogueamoeba.ARK.driver",
-        ] {
-            assert!(leftover_ids.contains(&expected), "missing leftover {expected}: {leftover_ids:?}");
-        }
-
-        // Owners must include their symmetric files in app_files_in.
-        let alt_paths: Vec<String> = app_files_in(
-            &roots,
-            "com.rileytestut.AltServer",
-            "AltServer",
-            Some(&altserver.to_string_lossy()),
-        )
-        .unwrap()
-        .into_iter()
-        .map(|f| f.path)
-        .collect();
-        assert!(alt_paths.contains(&alt_container.to_string_lossy().to_string()));
-        assert!(alt_paths.contains(&alt_scripts.to_string_lossy().to_string()));
-
-        let tv_paths: Vec<String> = app_files_in(
-            &roots,
-            "com.teamviewer.TeamViewer",
-            "TeamViewer",
-            Some(&teamviewer.to_string_lossy()),
-        )
-        .unwrap()
-        .into_iter()
-        .map(|f| f.path)
-        .collect();
-        assert!(tv_paths.contains(&tv_helper.to_string_lossy().to_string()));
-        assert!(tv_paths.contains(&tv_daemon.to_string_lossy().to_string()));
-        assert!(tv_paths.contains(&tv_driver.to_string_lossy().to_string()));
-
-        let teams_paths: Vec<String> = app_files_in(
-            &roots,
-            "com.microsoft.teams2",
-            "Microsoft Teams",
-            Some(&teams.to_string_lossy()),
-        )
-        .unwrap()
-        .into_iter()
-        .map(|f| f.path)
-        .collect();
-        assert!(teams_paths.contains(&teams_driver.to_string_lossy().to_string()));
-        assert!(!teams_paths.contains(&office_helper.to_string_lossy().to_string()));
-        assert!(!teams_paths.contains(&classic_teams.to_string_lossy().to_string()));
-
-        let atelier_paths: Vec<String> = app_files_in(
-            &roots,
-            "dev.vyductan.atelier",
-            "Atelier",
-            Some(&atelier.to_string_lossy()),
-        )
-        .unwrap()
-        .into_iter()
-        .map(|f| f.path)
-        .collect();
-        assert!(!atelier_paths.contains(&voice_agent.to_string_lossy().to_string()));
-
-        let _ = fs::remove_dir_all(&tmp_root);
-    }
-
-    #[test]
-    #[ignore]
-    fn inspect_live_leftovers() {
-        let roots = ScanRoots::live();
-        if std::env::var("DUMP_VENDORS").is_ok() {
-            use std::collections::BTreeMap;
-            let mut by_vendor: BTreeMap<String, Vec<InstalledAppSummary>> = BTreeMap::new();
-            for app in scan_installed_app_summaries_in(&roots) {
-                by_vendor.entry(app.vendor.clone()).or_default().push(app);
-            }
-            println!("=== INSTALLED APPS BY VENDOR ({} vendors) ===", by_vendor.len());
-            for (vendor, apps) in by_vendor {
-                println!("vendor={vendor} ({} apps)", apps.len());
-                for app in apps {
-                    println!("  - {} ({}) @ {}", app.name, app.bundle_id, app.path);
-                    for sub in app.embedded_ids {
-                        println!("      [embedded] {sub}");
-                    }
-                }
-            }
-            return;
-        }
-        let leftovers = scan_leftovers_in(&roots);
-        if let Ok(filter) = std::env::var("LEFTOVER_FILTER") {
-            let q = filter.trim().to_ascii_lowercase();
-            println!("=== FILTERED LEFTOVERS ({filter}) ===");
-            for g in leftovers.iter().filter(|g| {
-                g.bundle_id.to_ascii_lowercase().contains(&q)
-                    || g.files
-                        .iter()
-                        .any(|f| f.path.to_ascii_lowercase().contains(&q))
-            }) {
-                println!("Bundle: {} (total {} bytes)", g.bundle_id, g.size);
-                for f in &g.files {
-                    println!("  - [{}] {} ({} bytes)", f.kind, f.path, f.size);
-                }
-            }
-        } else {
-            println!("=== SYSTEM / LAUNCH LEFTOVERS ===");
-            let target_kinds = [
-                "Launch Agent",
-                "System Launch Agent",
-                "Launch Daemon",
-                "Privileged Helper",
-                "Audio Driver",
-            ];
-            for g in &leftovers {
-                let matching: Vec<_> = g
-                    .files
-                    .iter()
-                    .filter(|f| target_kinds.contains(&f.kind.as_str()))
-                    .collect();
-                if !matching.is_empty() {
-                    println!("Bundle: {}", g.bundle_id);
-                    for f in matching {
-                        println!("  - [{}] {} ({} bytes)", f.kind, f.path, f.size);
-                    }
-                }
-            }
-        }
-
-        if let Ok(app_path) = std::env::var("APP_FILES_PATH") {
-            let p = Path::new(&app_path);
-            if p.exists() {
-                let dict = read_plist_dict(&p.join("Contents/Info.plist"));
-                let bundle_id = dict
-                    .as_ref()
-                    .and_then(|d| d.get("CFBundleIdentifier"))
-                    .and_then(|v| v.as_string())
-                    .unwrap_or("")
-                    .to_string();
-                let fallback_name = p
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-                    .to_string();
-                let app_name = dict
-                    .as_ref()
-                    .and_then(|d| d.get("CFBundleName"))
-                    .and_then(|v| v.as_string())
-                    .map(str::to_string)
-                    .unwrap_or(fallback_name);
-                println!("=== APP FILES ({app_name} / {bundle_id}) ===");
-                let files = app_files(&bundle_id, &app_name, Some(&app_path)).unwrap();
-                for f in &files {
-                    println!("  - [{}] {} ({} bytes)", f.kind, f.path, f.size);
-                }
-            } else {
-                println!("=== APP FILES: {app_path} does not exist ===");
-            }
-        }
-    }
-}
+#[path = "uninstaller_tests.rs"]
+mod tests;

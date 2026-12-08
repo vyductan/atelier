@@ -108,7 +108,7 @@ pub async fn list_projects() -> Result<Vec<ProjectInfo>, String> {
         }
 
         if original_path.is_empty() {
-            if let Some(cwd) = extract_cwd_from_first_jsonl(&path) {
+            if let Some(cwd) = extract_cwd_from_first_jsonl(path) {
                 original_path = cwd;
             } else {
                 original_path = escaped_path.replace("-", "/");
@@ -117,7 +117,7 @@ pub async fn list_projects() -> Result<Vec<ProjectInfo>, String> {
 
         let mut has_jsonl = false;
         for entry in collect_walkdir_entries(
-            WalkDir::new(&path).max_depth(1).into_iter(),
+            WalkDir::new(path).max_depth(1).into_iter(),
             &format!("Failed to read Claude project sessions at {:?}", path),
         )? {
             let entry_path = entry.path();

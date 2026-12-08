@@ -10,8 +10,8 @@ Standalone pnpm + Turborepo repository for **Atelier Desktop** (`apps/atelier-de
 ## Tests & Checks
 
 - Space Lens Vitest: `pnpm test:space-lens` (`vitest.config.ts` scopes to `apps/atelier-desktop/src/` and excludes `.worktrees/**`).
-- Rust suite: `pnpm test:rust` (`cargo test --lib --quiet` on `apps/atelier-desktop/src-tauri/Cargo.toml`).
-- Live macOS leftover / vendor inspection: `LEFTOVER_FILTER=<substr> APP_FILES_PATH=/Applications/<App>.app cargo test --lib --manifest-path apps/atelier-desktop/src-tauri/Cargo.toml inspect_live_leftovers -- --ignored --nocapture` (pass `DUMP_VENDORS=1` to dump installed apps grouped by vendor).
+- Rust suite: `pnpm test:rust` (`cargo test --lib --quiet`) and `pnpm lint:rust` (`cargo clippy --lib -- -D warnings`) on `apps/atelier-desktop/src-tauri/Cargo.toml`.
+- Live macOS leftover / vendor inspection: `STANDALONE_ONLY=1 LEFTOVER_FILTER=a,b APP_FILES_PATH=/Applications/<App>.app cargo test --lib --manifest-path apps/atelier-desktop/src-tauri/Cargo.toml inspect_live_leftovers -- --ignored --nocapture` (`DUMP_VENDORS=1` dumps installed apps grouped by vendor).
 
 ## Gotchas & Pointers
 
