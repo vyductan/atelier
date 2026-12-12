@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: ["*"]
   push:
-    branches: ["main"]
+    branches: ["main", "dev"]
   merge_group:
 
 concurrency:
@@ -70,6 +70,15 @@ jobs:
       - name: Space Lens Vitest
         run: pnpm test:space-lens
 
+      - name: Skills Manager Vitest
+        run: pnpm test:skills-manager
+
+      - name: Services Vitest
+        run: pnpm test:services
+
+      - name: Dispatcher tests
+        run: pnpm test:dispatcher
+
   test-rust:
     runs-on: macos-latest
     steps:
@@ -80,7 +89,7 @@ jobs:
           components: clippy
 
       - name: Rust clippy
-        run: cargo clippy --lib --manifest-path apps/atelier-desktop/src-tauri/Cargo.toml -- -D warnings
+        run: cargo clippy --lib --bin atelier-desktop --manifest-path apps/atelier-desktop/src-tauri/Cargo.toml -- -D warnings
 
       - name: Rust tests
         run: cargo test --lib --quiet --manifest-path apps/atelier-desktop/src-tauri/Cargo.toml

@@ -17,7 +17,6 @@ const queryClient = new QueryClient({
   },
 });
 
-// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
 ReactDOM.createRoot(document.querySelector("#root")!).render(
   <React.StrictMode>
     <ErrorBoundary>

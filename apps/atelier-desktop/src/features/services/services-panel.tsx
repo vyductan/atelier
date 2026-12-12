@@ -41,8 +41,8 @@ import type { ServiceHealth } from "./service-health";
 import type { ServiceAction, Transition } from "./service-transition";
 import type { OrderedGroup, ServicesOrder } from "./services-order";
 import { servicesClient } from "../../lib/services-client";
-import { WakeButton } from "../power/wake-switch";
 import { useToastStore } from "../../store/toast-store";
+import { WakeButton } from "../power/wake-switch";
 import { groupListeners } from "./listener-info";
 import { deriveServiceHealth } from "./service-health";
 import { resolveServiceIcon, SERVICE_ICONS } from "./service-icon";
@@ -138,8 +138,11 @@ function ServiceIcon({ name }: { name: keyof typeof SERVICE_ICONS }) {
 /** Sortable wrapper: the item moves as a whole, but only `handle` starts a drag. */
 type DragBindings = Pick<
   ReturnType<typeof useSortable>,
-  "attributes" | "listeners" | "setActivatorNodeRef"
-> & { isDragging: boolean };
+  "attributes" | "listeners"
+> & {
+  activator: ReturnType<typeof useSortable>["setActivatorNodeRef"];
+  isDragging: boolean;
+};
 
 /**
  * Sortable wrapper: the child spreads `drag` on whatever should start a
@@ -188,7 +191,12 @@ function Sortable({
         }
       }}
     >
-      {children({ attributes, listeners, setActivatorNodeRef, isDragging })}
+      {children({
+        attributes,
+        listeners,
+        activator: setActivatorNodeRef,
+        isDragging,
+      })}
     </div>
   );
 }
@@ -259,7 +267,8 @@ function ServiceRow({
   });
 
   const atLogin = useMutation({
-    mutationFn: (enabled: boolean) => servicesClient.setAtLogin(def.id, enabled),
+    mutationFn: (enabled: boolean) =>
+      servicesClient.setAtLogin(def.id, enabled),
     onError: (error) => {
       addToast(`start at login ${def.id} failed: ${String(error)}`, "error");
     },
@@ -313,7 +322,7 @@ function ServiceRow({
 
   return (
     <div
-      ref={drag.setActivatorNodeRef}
+      ref={(node) => drag.activator(node)}
       {...drag.attributes}
       {...drag.listeners}
       {...(hasLog
@@ -390,7 +399,9 @@ function ServiceRow({
               <Switch
                 size="small"
                 aria-label={`Start ${def.name ?? def.id} at login`}
-                checked={atLogin.isPending ? atLogin.variables : service.atLogin}
+                checked={
+                  atLogin.isPending ? atLogin.variables : service.atLogin
+                }
                 loading={atLogin.isPending}
                 onChange={(checked) => atLogin.mutate(checked)}
               />
@@ -652,30 +663,38 @@ export function ServicesPanel() {
   // Retire transitions the latest snapshot has caught up with.
   useEffect(() => {
     if (!snapshot.data || !hasTransitions) return;
-    const now = Date.now();
-    const next: Record<string, Transition> = {};
-    for (const [id, transition] of Object.entries(transitions)) {
-      const service = snapshot.data.services.find((s) => s.def.id === id);
-      if (!service) continue;
-      const pid =
-        service.listener?.pid ?? service.launchd?.pid ?? service.externalPid;
-      const status = transitionStatus(
-        transition,
-        deriveServiceHealth(service),
-        pid,
-        now,
-      );
-      if (status === "pending") next[id] = transition;
-      if (status === "timeout") {
-        addToast(
-          `${service.def.name ?? id}: still ${transition.action === "stop" ? "running" : "not up"} after 20s`,
-          "error",
+    const latestServices = snapshot.data.services;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      const now = Date.now();
+      const next: Record<string, Transition> = {};
+      for (const [id, transition] of Object.entries(transitions)) {
+        const service = latestServices.find((s) => s.def.id === id);
+        if (!service) continue;
+        const pid =
+          service.listener?.pid ?? service.launchd?.pid ?? service.externalPid;
+        const status = transitionStatus(
+          transition,
+          deriveServiceHealth(service),
+          pid,
+          now,
         );
+        if (status === "pending") next[id] = transition;
+        if (status === "timeout") {
+          addToast(
+            `${service.def.name ?? id}: still ${transition.action === "stop" ? "running" : "not up"} after 20s`,
+            "error",
+          );
+        }
       }
-    }
-    if (Object.keys(next).length !== Object.keys(transitions).length) {
-      setTransitions(next);
-    }
+      if (Object.keys(next).length !== Object.keys(transitions).length) {
+        setTransitions(next);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [snapshot.data, transitions, hasTransitions, addToast]);
 
   const setTransition = (id: string, transition: Transition | null) => {
@@ -754,7 +773,7 @@ export function ServicesPanel() {
                 {(groupDrag) => (
                   <div className="mb-5">
                     <h3
-                      ref={groupDrag.setActivatorNodeRef}
+                      ref={groupDrag.activator}
                       {...groupDrag.attributes}
                       {...groupDrag.listeners}
                       aria-label={`Group ${group.name}, drag to reorder`}

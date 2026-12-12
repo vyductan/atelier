@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+STAGED="$(git diff --cached --name-only --diff-filter=ACM)"
+[ -z "$STAGED" ] && exit 0
+
+TS_FILES=()
+while IFS= read -r file; do
+  case "$file" in
+    apps/atelier-desktop/*.ts | apps/atelier-desktop/*.tsx)
+      TS_FILES+=("${file#apps/atelier-desktop/}")
+      ;;
+  esac
+done <<< "$STAGED"
+
+if [ ${#TS_FILES[@]} -gt 0 ]; then
+  pnpm --dir apps/atelier-desktop exec prettier --check "${TS_FILES[@]}"
+  pnpm --dir apps/atelier-desktop exec eslint "${TS_FILES[@]}"
+fi
+
+HAS_RUST=false
+HAS_DISPATCHER=false
+while IFS= read -r file; do
+  case "$file" in
+    apps/atelier-desktop/src-tauri/*.rs | apps/atelier-desktop/src-tauri/Cargo.toml)
+      HAS_RUST=true
+      ;;
+    apps/dispatcher/src/*.ts | apps/dispatcher/test/*.ts)
+      HAS_DISPATCHER=true
+      ;;
+  esac
+done <<< "$STAGED"
+
+if [ "$HAS_RUST" = true ]; then
+  pnpm lint:rust
+fi
+
+if [ "$HAS_DISPATCHER" = true ]; then
+  pnpm test:dispatcher
+fi

@@ -625,8 +625,15 @@ export function AcmeSync() {
       return;
     }
 
-    void fetchPrimaryRepoMetadata(mainPath);
-    void fetchPrimaryRemoteStatus(mainPath);
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      void fetchPrimaryRepoMetadata(mainPath);
+      void fetchPrimaryRemoteStatus(mainPath);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [fetchPrimaryRemoteStatus, fetchPrimaryRepoMetadata, mainPath]);
 
   useEffect(() => {
@@ -641,10 +648,17 @@ export function AcmeSync() {
       ),
     ];
 
-    for (const path of subtreeRepoRoots) {
-      void fetchSubtreeRepoMetadata(path);
-    }
-    void preloadSubtreeStatuses(subtreeProfiles);
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      for (const path of subtreeRepoRoots) {
+        void fetchSubtreeRepoMetadata(path);
+      }
+      void preloadSubtreeStatuses(subtreeProfiles);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [fetchSubtreeRepoMetadata, preloadSubtreeStatuses, projectProfiles]);
 
   const handleSetMainPath = async () => {
@@ -1476,25 +1490,25 @@ export function AcmeSync() {
       <div className="space-y-6">
         <div
           data-section={getPrimarySectionComment()}
-          className="bg-card text-card-foreground rounded-lg border shadow-sm"
+          className="rounded-lg border bg-card text-card-foreground shadow-sm"
         >
           <div className="flex flex-col space-y-1.5 p-6">
             <h3 className="leading-none font-semibold tracking-tight">
               {getPrimarySectionTitle()}
             </h3>
-            <p className="text-muted-foreground text-sm">
+            <p className="text-sm text-muted-foreground">
               {getPrimarySectionDescription()}
             </p>
           </div>
           <div className="p-6 pt-0">
             <div className="flex flex-1 flex-col gap-3">
-              <div className="bg-muted/50 text-muted-foreground flex items-center gap-2 rounded-md border px-3 py-2 text-sm">
+              <div className="flex items-center gap-2 rounded-md border bg-muted/50 px-3 py-2 text-sm text-muted-foreground">
                 <span className="min-w-0 flex-1 truncate">
                   {mainPath || getPrimaryPathEmptyState()}
                 </span>
                 {mainPath && lastModified[mainPath] && (
                   <span className="ml-2 flex max-w-fit shrink-0 items-center gap-2">
-                    <span className="bg-muted rounded-full px-2 text-xs">
+                    <span className="rounded-full bg-muted px-2 text-xs">
                       Updated: {lastModified[mainPath].display}
                     </span>
                     {lastModified[mainPath].errorMessage ? (
@@ -1511,14 +1525,14 @@ export function AcmeSync() {
                   onClick={handleSetMainPath}
                   aria-label="Set primary path"
                   title="Set primary path"
-                  className="text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors focus-visible:ring-1 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
                 >
                   <Settings className="h-4 w-4" />
                 </button>
               </div>
               {mainPath ? (
                 <>
-                  <div className="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
                     <span>
                       Branch:{" "}
                       {primaryRepoMetadataByPath[mainPath]?.branch ?? "Unknown"}
@@ -1541,13 +1555,13 @@ export function AcmeSync() {
                   {getPrimaryRemoteDetail(
                     primaryRemoteStatusByPath[mainPath],
                   ) ? (
-                    <p className="text-muted-foreground text-xs">
+                    <p className="text-xs text-muted-foreground">
                       {getPrimaryRemoteDetail(
                         primaryRemoteStatusByPath[mainPath],
                       )}
                     </p>
                   ) : null}
-                  <p className="text-muted-foreground truncate text-xs">
+                  <p className="truncate text-xs text-muted-foreground">
                     Last commit:{" "}
                     {primaryRepoMetadataByPath[mainPath]?.lastCommitMessage ??
                       "Unknown"}
@@ -1559,20 +1573,20 @@ export function AcmeSync() {
         </div>
 
         {/* Target Projects Section */}
-        <div className="bg-card text-card-foreground rounded-lg border shadow-sm">
+        <div className="rounded-lg border bg-card text-card-foreground shadow-sm">
           <div className="flex flex-col space-y-1.5 border-b p-6">
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="leading-none font-semibold tracking-tight">
                   {getProjectSectionTitle()}
                 </h3>
-                <p className="text-muted-foreground mt-1.5 text-sm">
+                <p className="mt-1.5 text-sm text-muted-foreground">
                   {getProjectSectionDescription()}
                 </p>
               </div>
               <button
                 onClick={handleAddProject}
-                className="border-input bg-background hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring inline-flex h-9 items-center justify-center rounded-md border px-4 py-2 text-sm font-medium whitespace-nowrap shadow-sm transition-colors focus-visible:ring-1 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+                className="inline-flex h-9 items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium whitespace-nowrap shadow-sm transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
               >
                 <FolderPlus className="mr-2 h-4 w-4" />
                 Add Project
@@ -1582,11 +1596,11 @@ export function AcmeSync() {
           <div className="p-0">
             {paths.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-12 text-center">
-                <div className="bg-muted rounded-full p-3">
-                  <FolderPlus className="text-muted-foreground h-6 w-6" />
+                <div className="rounded-full bg-muted p-3">
+                  <FolderPlus className="h-6 w-6 text-muted-foreground" />
                 </div>
                 <h3 className="mt-4 font-semibold">No projects</h3>
-                <p className="text-muted-foreground mt-2 mb-4 text-sm">
+                <p className="mt-2 mb-4 text-sm text-muted-foreground">
                   You haven't added any project targets yet.
                 </p>
               </div>
@@ -1605,14 +1619,14 @@ export function AcmeSync() {
                         <div className="truncate text-sm font-medium">
                           {projectPath}
                         </div>
-                        <div className="text-muted-foreground mt-1 mb-2 flex items-center gap-2 text-xs">
+                        <div className="mt-1 mb-2 flex items-center gap-2 text-xs text-muted-foreground">
                           {profile.mode === "rsync" ? (
                             <span>
                               Updated:{" "}
                               {lastModified[projectPath]?.display || "..."}
                             </span>
                           ) : null}
-                          <span className="bg-muted rounded-sm px-1.5 py-0.5 text-[10px] font-semibold tracking-wider uppercase">
+                          <span className="rounded-sm bg-muted px-1.5 py-0.5 text-[10px] font-semibold tracking-wider uppercase">
                             {profile.mode === "subtree" ? "SUBTREE" : "RSYNC"}
                           </span>
                           {profile.mode === "rsync" &&
@@ -1657,7 +1671,7 @@ export function AcmeSync() {
                             const state = getSyncState(projectPath);
                             if (state === "OUTDATED") {
                               return (
-                                <span className="bg-destructive/10 text-destructive rounded-sm px-1.5 py-0.5 text-[10px] font-semibold tracking-wider uppercase">
+                                <span className="rounded-sm bg-destructive/10 px-1.5 py-0.5 text-[10px] font-semibold tracking-wider text-destructive uppercase">
                                   Outdated
                                 </span>
                               );
@@ -1680,7 +1694,7 @@ export function AcmeSync() {
                           })()}
                         </div>
                         {profile.mode === "subtree" && repoRoot ? (
-                          <div className="text-muted-foreground mt-1 space-y-1 text-xs">
+                          <div className="mt-1 space-y-1 text-xs text-muted-foreground">
                             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                               <span>
                                 Branch:{" "}
@@ -1735,7 +1749,7 @@ export function AcmeSync() {
                                           isPreviewLoading ||
                                           isConfirmPreviewLoading
                                         }
-                                        className="border-input bg-background hover:bg-accent hover:text-accent-foreground text-muted-foreground inline-flex h-8 items-center justify-center rounded-md border px-3 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-1 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+                                        className="inline-flex h-8 items-center justify-center rounded-md border border-input bg-background px-3 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-1 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
                                         title='Add subtree "@acme"'
                                       >
                                         {isSyncing ===
@@ -1798,7 +1812,7 @@ export function AcmeSync() {
                                   getSyncState(projectPath) === "OUTDATED" ||
                                   getSyncState(projectPath) === "UNKNOWN"
                                     ? "bg-primary text-primary-foreground hover:bg-primary/90"
-                                    : "border-input bg-background hover:bg-accent hover:text-accent-foreground text-muted-foreground border"
+                                    : "border border-input bg-background text-muted-foreground hover:bg-accent hover:text-accent-foreground"
                                 }`}
                                 title="Preview pull changes first"
                               >
@@ -1845,7 +1859,7 @@ export function AcmeSync() {
                                       getSyncState(projectPath) ===
                                       "LOCAL_CHANGES"
                                         ? "bg-blue-600 text-white hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-700"
-                                        : "border-input bg-background hover:bg-accent hover:text-accent-foreground text-muted-foreground border"
+                                        : "border border-input bg-background text-muted-foreground hover:bg-accent hover:text-accent-foreground"
                                     }`}
                                     title="Preview push changes first"
                                   >
@@ -1882,7 +1896,7 @@ export function AcmeSync() {
                                   isPreviewLoading ||
                                   isConfirmPreviewLoading
                                 }
-                                className="border-input bg-background hover:bg-accent hover:text-accent-foreground text-muted-foreground inline-flex h-8 items-center justify-center rounded-md border px-2 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-1 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+                                className="inline-flex h-8 items-center justify-center rounded-md border border-input bg-background px-2 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-1 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
                                 title={getAiSyncActionTitle()}
                               >
                                 AI Sync
@@ -1897,7 +1911,7 @@ export function AcmeSync() {
                                   isPreviewLoading ||
                                   !canPreviewAction(profile, "pull")
                                 }
-                                className="border-input bg-background hover:bg-accent hover:text-accent-foreground text-muted-foreground inline-flex h-8 items-center justify-center rounded-md border px-2 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-1 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+                                className="inline-flex h-8 items-center justify-center rounded-md border border-input bg-background px-2 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-1 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
                                 title={getPreviewButtonLabel(profile, "pull")}
                               >
                                 {getPreviewButtonLabel(profile, "pull")}
@@ -1913,7 +1927,7 @@ export function AcmeSync() {
                                     isPreviewLoading ||
                                     !canPreviewAction(profile, "push")
                                   }
-                                  className="border-input bg-background hover:bg-accent hover:text-accent-foreground text-muted-foreground inline-flex h-8 items-center justify-center rounded-md border px-2 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-1 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+                                  className="inline-flex h-8 items-center justify-center rounded-md border border-input bg-background px-2 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-1 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
                                   title={getPreviewButtonLabel(profile, "push")}
                                 >
                                   {getPreviewButtonLabel(profile, "push")}
@@ -1927,7 +1941,7 @@ export function AcmeSync() {
                             setProfileModalProfileId(profile.id);
                           }}
                           disabled={isSyncing !== null || isPreviewLoading}
-                          className="border-input bg-background hover:bg-accent hover:text-accent-foreground text-muted-foreground inline-flex h-8 w-8 items-center justify-center rounded-md border text-sm font-medium whitespace-nowrap transition-colors focus-visible:ring-1 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-input bg-background text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-1 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
                           title="Configure sync profile"
                           aria-label="Configure sync profile"
                         >
@@ -1937,7 +1951,7 @@ export function AcmeSync() {
                           onClick={() => {
                             removeProjectProfile(profile.id);
                           }}
-                          className="text-muted-foreground hover:bg-destructive/90 hover:text-destructive-foreground focus-visible:ring-ring inline-flex h-8 w-8 items-center justify-center rounded-md text-sm font-medium whitespace-nowrap transition-colors focus-visible:ring-1 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+                          className="hover:text-destructive-foreground inline-flex h-8 w-8 items-center justify-center rounded-md text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-destructive/90 focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
                           title="Remove project"
                         >
                           <Trash2 className="h-4 w-4" />
@@ -2052,7 +2066,7 @@ export function AcmeSync() {
                 void copyToClipboard(aiSyncModal.command, "Command");
               }}
               disabled={!aiSyncModal}
-              className="border-input bg-background hover:bg-accent hover:text-accent-foreground inline-flex h-9 items-center justify-center rounded-md border px-4 py-2 text-sm font-medium disabled:pointer-events-none disabled:opacity-50"
+              className="inline-flex h-9 items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50"
             >
               Copy Command
             </button>
@@ -2062,7 +2076,7 @@ export function AcmeSync() {
                 void copyToClipboard(aiSyncModal.prompt, "Prompt");
               }}
               disabled={!aiSyncModal}
-              className="border-input bg-background hover:bg-accent hover:text-accent-foreground inline-flex h-9 items-center justify-center rounded-md border px-4 py-2 text-sm font-medium disabled:pointer-events-none disabled:opacity-50"
+              className="inline-flex h-9 items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50"
             >
               Copy Prompt
             </button>
@@ -2075,13 +2089,13 @@ export function AcmeSync() {
                 );
               }}
               disabled={!aiSyncModal}
-              className="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex h-9 items-center justify-center rounded-md px-4 py-2 text-sm font-medium disabled:pointer-events-none disabled:opacity-50"
+              className="inline-flex h-9 items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-50"
             >
               Copy All
             </button>
             <button
               onClick={() => setAiSyncModal(null)}
-              className="border-input bg-background hover:bg-accent hover:text-accent-foreground inline-flex h-9 items-center justify-center rounded-md border px-4 py-2 text-sm font-medium"
+              className="inline-flex h-9 items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium hover:bg-accent hover:text-accent-foreground"
             >
               Close
             </button>
@@ -2103,9 +2117,7 @@ export function AcmeSync() {
                 {getAiSyncStepLabels(aiSyncModal.mode).prompt}
               </p>
               <div className="max-h-[52vh] overflow-auto rounded-md border">
-                <CodeBlock language="markdown">
-                  {aiSyncModal.prompt}
-                </CodeBlock>
+                <CodeBlock language="markdown">{aiSyncModal.prompt}</CodeBlock>
               </div>
             </div>
           </div>
@@ -2133,14 +2145,14 @@ export function AcmeSync() {
           <>
             <button
               onClick={closeConfirmModal}
-              className="border-input bg-background hover:bg-accent hover:text-accent-foreground inline-flex h-9 items-center justify-center rounded-md border px-4 py-2 text-sm font-medium"
+              className="inline-flex h-9 items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium hover:bg-accent hover:text-accent-foreground"
             >
               Cancel
             </button>
             <button
               onClick={confirmSyncAction}
               disabled={!canConfirmCurrentSyncAction}
-              className="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex h-9 items-center justify-center rounded-md px-4 py-2 text-sm font-medium disabled:pointer-events-none disabled:opacity-50"
+              className="inline-flex h-9 items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-50"
             >
               Confirm {confirmState?.action === "push" ? "Push" : "Pull"}
             </button>
@@ -2150,22 +2162,22 @@ export function AcmeSync() {
         {confirmState ? (
           <div className="space-y-3">
             {isConfirmPreviewLoading ? (
-              <p className="text-muted-foreground text-xs">
+              <p className="text-xs text-muted-foreground">
                 {getConfirmLoadingMessage(confirmState.profile.mode)}
               </p>
             ) : null}
 
             {confirmPreviewError ? (
-              <p className="text-destructive text-xs">{confirmPreviewError}</p>
+              <p className="text-xs text-destructive">{confirmPreviewError}</p>
             ) : null}
 
             {confirmState.profile.mode === "subtree" ? (
               confirmSubtreeDetails ? (
-                <div className="bg-muted/30 space-y-2 rounded-md border p-3 text-sm">
+                <div className="space-y-2 rounded-md border bg-muted/30 p-3 text-sm">
                   {confirmSubtreeSummaryMessage ? (
                     <p>{confirmSubtreeSummaryMessage}</p>
                   ) : null}
-                  <ul className="text-muted-foreground list-disc space-y-1 pl-5 text-xs">
+                  <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
                     <li>
                       Remote:{" "}
                       {confirmState.profile.subtree?.remote ?? "Unknown"}
@@ -2198,7 +2210,7 @@ export function AcmeSync() {
               ) : (
                 !isConfirmPreviewLoading &&
                 !confirmPreviewError && (
-                  <p className="text-muted-foreground text-xs">
+                  <p className="text-xs text-muted-foreground">
                     {getConfirmPreviewFallbackMessage(
                       confirmState.profile.mode,
                     )}
@@ -2207,7 +2219,7 @@ export function AcmeSync() {
               )
             ) : confirmPreviewSummary ? (
               <div className="space-y-2">
-                <div className="bg-muted/30 rounded-md border p-3 text-sm">
+                <div className="rounded-md border bg-muted/30 p-3 text-sm">
                   <p>
                     {confirmState.action === "push" ? "Push" : "Pull"} scope •
                     Added: {confirmPreviewSummary.added} • Modified:{" "}
@@ -2224,14 +2236,14 @@ export function AcmeSync() {
             ) : (
               !isConfirmPreviewLoading &&
               !confirmPreviewError && (
-                <p className="text-muted-foreground text-xs">
+                <p className="text-xs text-muted-foreground">
                   {getConfirmPreviewFallbackMessage(confirmState.profile.mode)}
                 </p>
               )
             )}
 
             {confirmState.profile.mode === "rsync" && oppositePreviewSummary ? (
-              <div className="bg-muted/20 rounded-md border p-3 text-xs">
+              <div className="rounded-md border bg-muted/20 p-3 text-xs">
                 <p>
                   {confirmState.action === "push" ? "Pull side" : "Push side"}{" "}
                   summary • Added: {oppositePreviewSummary.added} • Modified:{" "}
@@ -2276,7 +2288,7 @@ export function AcmeSync() {
                           return (
                             <li
                               key={path}
-                              className="bg-background/50 flex items-center justify-between gap-2 rounded border border-red-500/20 px-2 py-1"
+                              className="flex items-center justify-between gap-2 rounded border border-red-500/20 bg-background/50 px-2 py-1"
                             >
                               <span className="truncate text-red-900 dark:text-red-100">
                                 {path}

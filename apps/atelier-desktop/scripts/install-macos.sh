@@ -28,6 +28,10 @@ BUNDLE="$DESKTOP_DIR/src-tauri/target/release/bundle/macos/Atelier.app"
 
 if [ "$SKIP_TESTS" = false ]; then
   pnpm test:space-lens
+  pnpm test:skills-manager
+  pnpm test:services
+  pnpm lint
+  pnpm lint:rust
   pnpm test:rust
 fi
 

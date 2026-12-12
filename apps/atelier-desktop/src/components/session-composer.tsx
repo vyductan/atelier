@@ -1,5 +1,7 @@
-import { useState, useMemo, useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Send } from "lucide-react";
+
+import { skillsClient } from "../lib/skills-client";
 
 interface SessionComposerProps {
   input: string;
@@ -10,10 +12,11 @@ interface SessionComposerProps {
   onSend: () => void | Promise<void>;
 }
 
-import { skillsClient } from "../lib/skills-client";
-
 const BASE_COMMANDS = [
-  { name: "compact", description: "Compact the current session to save tokens" },
+  {
+    name: "compact",
+    description: "Compact the current session to save tokens",
+  },
   { name: "clear", description: "Clear the session history" },
   { name: "export", description: "Export the session to markdown" },
   { name: "bug", description: "Report a bug" },
@@ -36,8 +39,12 @@ export function SessionComposer({
   onInputChange,
   onSend,
 }: SessionComposerProps) {
-  const [isMenuDismissed, setIsMenuDismissed] = useState(false);
-  const [dynamicCommands, setDynamicCommands] = useState<{name: string, description: string}[]>([]);
+  const [dismissedForInput, setDismissedForInput] = useState<string | null>(
+    null,
+  );
+  const [dynamicCommands, setDynamicCommands] = useState<
+    { name: string; description: string }[]
+  >([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -47,8 +54,8 @@ export function SessionComposer({
         setDynamicCommands(
           skills.map((s) => ({
             name: s.name,
-            description: `Tool: ${s.path.split('/').pop() || s.source || 'Local Skill'}`
-          }))
+            description: `Tool: ${s.path.split("/").pop() || s.source || "Local Skill"}`,
+          })),
         );
       }
     });
@@ -70,20 +77,21 @@ export function SessionComposer({
     return availableCommands.filter((c) => c.name.startsWith(commandPrefix));
   }, [commandPrefix, availableCommands]);
 
-  const showMenu = isCommandMode && filteredCommands.length > 0 && !isMenuDismissed;
-  const [selectedIndex, setSelectedIndex] = useState(0);
-
-  useEffect(() => {
-    setSelectedIndex(0);
-    setIsMenuDismissed(false);
-  }, [input]);
+  const isMenuDismissed = dismissedForInput === input;
+  const showMenu =
+    isCommandMode && filteredCommands.length > 0 && !isMenuDismissed;
+  const [selection, setSelection] = useState<{ input: string; index: number }>({
+    input,
+    index: 0,
+  });
+  const selectedIndex = selection.input === input ? selection.index : 0;
 
   return (
     <div data-testid="session-composer" className="shrink-0 border-t px-3 py-3">
       <div className="relative flex items-end gap-2">
         {showMenu && (
-          <div className="bg-popover text-popover-foreground absolute bottom-full left-0 mb-2 w-full max-w-sm overflow-hidden rounded-md border shadow-md z-50">
-            <div className="p-1 max-h-48 overflow-y-auto">
+          <div className="absolute bottom-full left-0 z-50 mb-2 w-full max-w-sm overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md">
+            <div className="max-h-48 overflow-y-auto p-1">
               {filteredCommands.map((command, idx) => (
                 <button
                   key={command.name}
@@ -93,15 +101,17 @@ export function SessionComposer({
                       ? "bg-accent text-accent-foreground"
                       : "hover:bg-accent/50 hover:text-accent-foreground"
                   }`}
-                  onMouseEnter={() => setSelectedIndex(idx)}
+                  onMouseEnter={() => setSelection({ input, index: idx })}
                   onClick={() => {
                     onInputChange(`/${command.name} `);
-                    setIsMenuDismissed(true);
+                    setDismissedForInput(input);
                     textareaRef.current?.focus();
                   }}
                 >
-                  <span className="font-medium flex-shrink-0">/{command.name}</span>
-                  <span className="text-muted-foreground ml-2 truncate text-[10px]">
+                  <span className="flex-shrink-0 font-medium">
+                    /{command.name}
+                  </span>
+                  <span className="ml-2 truncate text-[10px] text-muted-foreground">
                     {command.description}
                   </span>
                 </button>
@@ -118,14 +128,20 @@ export function SessionComposer({
             if (showMenu) {
               if (e.key === "ArrowDown") {
                 e.preventDefault();
-                setSelectedIndex((prev) => (prev + 1) % filteredCommands.length);
+                setSelection({
+                  input,
+                  index: (selectedIndex + 1) % filteredCommands.length,
+                });
                 return;
               }
               if (e.key === "ArrowUp") {
                 e.preventDefault();
-                setSelectedIndex(
-                  (prev) => (prev - 1 + filteredCommands.length) % filteredCommands.length
-                );
+                setSelection({
+                  input,
+                  index:
+                    (selectedIndex - 1 + filteredCommands.length) %
+                    filteredCommands.length,
+                });
                 return;
               }
               if (e.key === "Enter" || e.key === "Tab") {
@@ -133,13 +149,13 @@ export function SessionComposer({
                 const selected = filteredCommands[selectedIndex];
                 if (selected) {
                   onInputChange(`/${selected.name} `);
-                  setIsMenuDismissed(true);
+                  setDismissedForInput(input);
                 }
                 return;
               }
               if (e.key === "Escape") {
                 e.preventDefault();
-                setIsMenuDismissed(true);
+                setDismissedForInput(input);
                 return;
               }
             }
@@ -152,12 +168,12 @@ export function SessionComposer({
           placeholder={placeholder}
           rows={2}
           disabled={!canSend}
-          className="bg-background focus:ring-ring placeholder:text-muted-foreground flex-1 resize-none rounded-md border px-3 py-2 text-xs outline-none focus:ring-1 disabled:opacity-50"
+          className="flex-1 resize-none rounded-md border bg-background px-3 py-2 text-xs outline-none placeholder:text-muted-foreground focus:ring-1 focus:ring-ring disabled:opacity-50"
         />
         <button
           onClick={() => void onSend()}
           disabled={!input.trim() || !canSend}
-          className="bg-primary text-primary-foreground hover:bg-primary/90 rounded-md p-2 transition-colors disabled:opacity-50"
+          className="rounded-md bg-primary p-2 text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
         >
           {isLoading ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />

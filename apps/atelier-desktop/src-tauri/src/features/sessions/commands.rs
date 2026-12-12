@@ -571,6 +571,35 @@ mod tests {
         }
     }
 
+    static PROJECTS_ROOT_TEST_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> =
+        std::sync::OnceLock::new();
+
+    struct ProjectsRootGuard {
+        _lock: tokio::sync::MutexGuard<'static, ()>,
+    }
+
+    impl ProjectsRootGuard {
+        async fn set(root: std::path::PathBuf) -> Self {
+            let lock = PROJECTS_ROOT_TEST_LOCK
+                .get_or_init(|| tokio::sync::Mutex::new(()))
+                .lock()
+                .await;
+            let mut override_root = super::projects_root_override()
+                .lock()
+                .expect("projects root override should lock");
+            *override_root = Some(root);
+            Self { _lock: lock }
+        }
+    }
+
+    impl Drop for ProjectsRootGuard {
+        fn drop(&mut self) {
+            if let Ok(mut override_root) = super::projects_root_override().lock() {
+                *override_root = None;
+            }
+        }
+    }
+
     #[tokio::test]
     async fn update_session_model_metadata_updates_only_matching_entry() {
         let temp_root = unique_temp_path("projects-root");
@@ -590,12 +619,7 @@ mod tests {
         )
         .expect("index should be written");
 
-        {
-            let mut override_root = super::projects_root_override()
-                .lock()
-                .expect("projects root override should lock");
-            *override_root = Some(temp_root.clone());
-        }
+        let root_guard = ProjectsRootGuard::set(temp_root.clone()).await;
 
         let update_result = update_session_model_metadata(
             escaped_path.to_string(),
@@ -615,12 +639,7 @@ mod tests {
         )
         .expect("updated index should deserialize");
 
-        {
-            let mut override_root = super::projects_root_override()
-                .lock()
-                .expect("projects root override should lock");
-            *override_root = None;
-        }
+        drop(root_guard);
         let _ = std::fs::remove_dir_all(&temp_root);
 
         update_result.expect("metadata update should succeed");
@@ -665,12 +684,7 @@ mod tests {
         )
         .expect("index should be written");
 
-        {
-            let mut override_root = super::projects_root_override()
-                .lock()
-                .expect("projects root override should lock");
-            *override_root = Some(temp_root.clone());
-        }
+        let root_guard = ProjectsRootGuard::set(temp_root.clone()).await;
 
         let update_result = update_session_model_metadata(
             escaped_path.to_string(),
@@ -686,12 +700,7 @@ mod tests {
         )
         .expect("updated index should deserialize");
 
-        {
-            let mut override_root = super::projects_root_override()
-                .lock()
-                .expect("projects root override should lock");
-            *override_root = None;
-        }
+        drop(root_guard);
         let _ = std::fs::remove_dir_all(&temp_root);
 
         update_result.expect("explicit metadata clearing should succeed");
@@ -717,12 +726,7 @@ mod tests {
         let original_content = serde_json::to_string_pretty(&index).expect("index should serialize");
         std::fs::write(&index_path, &original_content).expect("index should be written");
 
-        {
-            let mut override_root = super::projects_root_override()
-                .lock()
-                .expect("projects root override should lock");
-            *override_root = Some(temp_root.clone());
-        }
+        let root_guard = ProjectsRootGuard::set(temp_root.clone()).await;
 
         let update_result = update_session_model_metadata(
             escaped_path.to_string(),
@@ -736,12 +740,7 @@ mod tests {
         let persisted_content =
             std::fs::read_to_string(&index_path).expect("index should remain readable");
 
-        {
-            let mut override_root = super::projects_root_override()
-                .lock()
-                .expect("projects root override should lock");
-            *override_root = None;
-        }
+        drop(root_guard);
         let _ = std::fs::remove_dir_all(&temp_root);
 
         let error = update_result.expect_err("invalid context window should be rejected");
