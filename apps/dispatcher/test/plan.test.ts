@@ -32,6 +32,11 @@ describe("validatePlan", () => {
     assert.equal(r.ok, true);
   });
 
+  it("accepts type: chore as a valid piece type", () => {
+    const r = validatePlan(split(piece("a", { type: "chore" })), config);
+    assert.equal(r.ok, true);
+  });
+
   it("accepts close and needs-info with a reason, and nothing else", () => {
     assert.equal(validatePlan(JSON.stringify({ verdict: "close", reason: "not worth it" }), config).ok, true);
     assert.equal(validatePlan(JSON.stringify({ verdict: "needs-info", reason: "which page?" }), config).ok, true);

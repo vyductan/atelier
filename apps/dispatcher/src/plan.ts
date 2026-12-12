@@ -35,7 +35,7 @@ export type PlanResult = { ok: true; plan: Plan } | { ok: false; errors: string[
 
 export const MAX_PIECES = 8;
 const KINDS = new Set(["code", "investigate", "human"]);
-const TYPES = new Set(["feat", "bug", "test", "docs", "refactor", "api-feat", "api-bug", "api-test", "api-refactor"]);
+const TYPES = new Set(["feat", "bug", "test", "docs", "refactor", "chore", "api-feat", "api-bug", "api-test", "api-refactor"]);
 const KEY = /^[a-z0-9][a-z0-9-]{0,23}$/;
 const PLAN_LINE = /^Plan:\s*(proposed|approved|created|invalid)\s*$/m;
 const PLAN_BLOCK = /^## Plan\s*\n+```json\s*\n([\s\S]*?)\n```/m;
