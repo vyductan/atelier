@@ -30,9 +30,11 @@ function StatusBadge({ status }: { status: SkillSymlinkStatus }) {
 
 export function SkillSymlinksView({
   symlinks,
+  workspacePath,
   onRevealSource,
 }: {
   symlinks: { data: SkillSymlinks } | { error: string } | null;
+  workspacePath: string | null;
   onRevealSource: () => void;
 }) {
   const [query, setQuery] = useState("");
@@ -103,8 +105,14 @@ export function SkillSymlinksView({
             <Link2 className="mb-2 size-5 text-muted-foreground" />
             <p className="text-sm font-medium">No symlinks found</p>
             <p className="mt-1 text-xs text-muted-foreground">
-              No agent folders under <span className="font-mono">~/</span>{" "}
-              currently symlink to this skill.
+              {workspacePath ? (
+                "No agent folders in this workspace currently symlink to this skill."
+              ) : (
+                <>
+                  No agent folders under <span className="font-mono">~/</span>{" "}
+                  currently symlink to this skill.
+                </>
+              )}
             </p>
           </div>
         ) : filtered.length === 0 ? (
@@ -148,7 +156,9 @@ export function SkillSymlinksView({
                   {link.status !== "saved" ? (
                     <button
                       type="button"
-                      onClick={() => void revealSkillSymlink(link.path)}
+                      onClick={() =>
+                        void revealSkillSymlink(link.path, workspacePath)
+                      }
                       aria-label={`Reveal ${link.displayPath} in Finder`}
                       title="Reveal symlink in Finder"
                       className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"

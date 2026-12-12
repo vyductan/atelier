@@ -219,6 +219,7 @@ function SkillFilesView({
 /** Read-only view of a skill's files; editing happens in the editor. */
 export function SkillContentDrawer({
   skill,
+  workspacePath,
   tab,
   onTabChange,
   outdated,
@@ -228,6 +229,7 @@ export function SkillContentDrawer({
   onClose,
 }: {
   skill: InstalledSkill | null;
+  workspacePath: string | null;
   tab: SkillDrawerTab;
   onTabChange: (tab: SkillDrawerTab) => void;
   /** A skill update is waiting for this skill. */
@@ -249,14 +251,14 @@ export function SkillContentDrawer({
   } | null>(null);
 
   const symlinksKey = skill
-    ? `${skill.path}|${skill.disabled ? "1" : "0"}|${JSON.stringify(skill.agentStates)}`
+    ? `${workspacePath ?? "global"}|${skill.path}|${skill.disabled ? "1" : "0"}|${JSON.stringify(skill.agentStates)}`
     : null;
   const skillPath = skill?.path ?? null;
 
   useEffect(() => {
     if (!symlinksKey || !skillPath) return;
     let live = true;
-    getSkillSymlinks(skillPath)
+    getSkillSymlinks(skillPath, workspacePath)
       .then((data) => {
         if (live) setSymlinksState({ key: symlinksKey, result: { data } });
       })
@@ -271,7 +273,7 @@ export function SkillContentDrawer({
     return () => {
       live = false;
     };
-  }, [symlinksKey, skillPath]);
+  }, [symlinksKey, skillPath, workspacePath]);
 
   const currentSymlinks =
     symlinksState && symlinksState.key === symlinksKey
@@ -359,14 +361,16 @@ export function SkillContentDrawer({
             <SkillSymlinksView
               key={symlinksKey ?? skill.path}
               symlinks={currentSymlinks}
+              workspacePath={workspacePath}
               onRevealSource={() => void openSkillPath(skill.path, true)}
             />
           </TabsContent>
           {hasChanges ? (
             <TabsContent value="changes" className="min-h-0 flex-1">
               <SkillChangesView
-                key={skill.name}
+                key={`${workspacePath ?? "global"}:${skill.name}`}
                 name={skill.name}
+                workspacePath={workspacePath}
                 outdated={outdated}
                 updating={updating}
                 onUpdate={onUpdate}

@@ -1,5 +1,6 @@
 import type { PluginAgent, PluginSkill } from "./tauri";
 import {
+  clearPluginWorkspaceOverride as clearPluginWorkspaceOverrideTauri,
   disableSkillForAgent as disableSkillForAgentTauri,
   disableSkill as disableSkillTauri,
   enableSkillForAgent as enableSkillForAgentTauri,
@@ -11,6 +12,7 @@ import {
   getSkillMeta,
   getSkillUsage as getSkillUsageTauri,
   listDisabledSkills as listDisabledSkillsTauri,
+  moveSkillScope as moveSkillScopeTauri,
   searchSkills,
   setPluginEnabled as setPluginEnabledTauri,
   setSkillForAgent as setSkillForAgentTauri,
@@ -76,14 +78,19 @@ export interface InstalledSkill {
     | "enabled"
     | "readOnly"
     | "detail"
+    | "globalEnabled"
+    | "workspaceOverride"
   >;
 }
 
-function fromPlugin(skill: PluginSkill): InstalledSkill {
+function fromPlugin(
+  skill: PluginSkill,
+  scope: "global" | "project" = "global",
+): InstalledSkill {
   return {
     name: skill.name,
     path: skill.path,
-    scope: "global",
+    scope,
     agents: [skill.agent],
     source: `${skill.plugin}@${skill.marketplace}`,
     installedAt: skill.installedAt ?? undefined,
@@ -99,6 +106,8 @@ function fromPlugin(skill: PluginSkill): InstalledSkill {
       enabled: skill.enabled,
       readOnly: skill.readOnly,
       detail: skill.detail,
+      globalEnabled: skill.globalEnabled,
+      workspaceOverride: skill.workspaceOverride,
     },
   };
 }
@@ -146,14 +155,19 @@ export const skillsClient = {
     return await getSkillUsageTauri();
   },
 
-  async getInstalledSkills(): Promise<InstalledSkillsResult> {
+  async getInstalledSkills(
+    workspacePath?: string | null,
+  ): Promise<InstalledSkillsResult> {
+    const scopeLabel: "global" | "project" = workspacePath
+      ? "project"
+      : "global";
     try {
       const [resultString, disabled, states, pluginSkills] = await Promise.all([
-        getInstalledSkillsTauri(),
-        listDisabledSkillsTauri(),
-        getSkillAgentStates(),
+        getInstalledSkillsTauri(workspacePath),
+        listDisabledSkillsTauri(workspacePath),
+        getSkillAgentStates(workspacePath),
         // Extra rows: an unreadable plugin manifest must not hide the rest.
-        getPluginSkills().catch((error: unknown) => {
+        getPluginSkills(workspacePath).catch((error: unknown) => {
           console.error("Failed to list plugin skills:", error);
           return [];
         }),
@@ -182,7 +196,7 @@ export const skillsClient = {
         ...disabled.map((skill) => ({
           name: skill.name,
           path: skill.path,
-          scope: "global",
+          scope: scopeLabel,
           agents: [],
           source: skill.source ?? undefined,
           installedAt: skill.installedAt ?? undefined,
@@ -194,7 +208,7 @@ export const skillsClient = {
           .map((skill) => ({
             name: skill.name,
             path: skill.path,
-            scope: "global",
+            scope: scopeLabel,
             agents: [],
           })),
       ].map(withStates);
@@ -202,7 +216,7 @@ export const skillsClient = {
         skills: [
           ...skills,
           // Disabled plugins come too; the table hides them behind a filter.
-          ...pluginSkills.map(fromPlugin),
+          ...pluginSkills.map((skill) => fromPlugin(skill, scopeLabel)),
         ],
         agents: states.agents,
       };
@@ -218,9 +232,10 @@ export const skillsClient = {
     pluginId: string,
     enabled: boolean,
     agent: PluginAgent = "claude-code",
+    workspacePath?: string | null,
   ): Promise<void> {
     try {
-      await setPluginEnabledTauri(pluginId, enabled, agent);
+      await setPluginEnabledTauri(pluginId, enabled, agent, workspacePath);
     } catch (error) {
       throw new Error(
         `Failed to ${enabled ? "enable" : "disable"} ${pluginId}: ${error instanceof Error ? error.message : String(error)}`,
@@ -229,9 +244,26 @@ export const skillsClient = {
     }
   },
 
-  async uninstallSkill(skillName: string): Promise<void> {
+  async clearPluginWorkspaceOverride(
+    pluginId: string,
+    workspacePath: string,
+  ): Promise<void> {
     try {
-      await uninstallSkillTauri(skillName);
+      await clearPluginWorkspaceOverrideTauri(pluginId, workspacePath);
+    } catch (error) {
+      throw new Error(
+        `Failed to clear workspace override for ${pluginId}: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
+  },
+
+  async uninstallSkill(
+    skillName: string,
+    workspacePath?: string | null,
+  ): Promise<void> {
+    try {
+      await uninstallSkillTauri(skillName, workspacePath);
     } catch (error) {
       throw new Error(
         `Failed to uninstall skill: ${error instanceof Error ? error.message : String(error)}`,
@@ -244,9 +276,15 @@ export const skillsClient = {
     skillSource: string,
     skillName: string,
     agentName: string,
+    workspacePath?: string | null,
   ): Promise<void> {
     try {
-      await enableSkillForAgentTauri(skillSource, skillName, agentName);
+      await enableSkillForAgentTauri(
+        skillSource,
+        skillName,
+        agentName,
+        workspacePath,
+      );
     } catch (error) {
       throw new Error(
         `Failed to enable skill for agent: ${error instanceof Error ? error.message : String(error)}`,
@@ -258,9 +296,10 @@ export const skillsClient = {
   async disableSkillForAgent(
     skillName: string,
     agentName: string,
+    workspacePath?: string | null,
   ): Promise<void> {
     try {
-      await disableSkillForAgentTauri(skillName, agentName);
+      await disableSkillForAgentTauri(skillName, agentName, workspacePath);
     } catch (error) {
       throw new Error(
         `Failed to disable skill for agent: ${error instanceof Error ? error.message : String(error)}`,
@@ -269,11 +308,15 @@ export const skillsClient = {
     }
   },
 
-  async setSkillEnabled(skillName: string, enabled: boolean): Promise<void> {
+  async setSkillEnabled(
+    skillName: string,
+    enabled: boolean,
+    workspacePath?: string | null,
+  ): Promise<void> {
     try {
       await (enabled
-        ? enableSkillTauri(skillName)
-        : disableSkillTauri(skillName));
+        ? enableSkillTauri(skillName, workspacePath)
+        : disableSkillTauri(skillName, workspacePath));
     } catch (error) {
       throw new Error(
         `Failed to ${enabled ? "enable" : "disable"} ${skillName}: ${error instanceof Error ? error.message : String(error)}`,
@@ -286,12 +329,28 @@ export const skillsClient = {
     skillName: string,
     agentId: string,
     enabled: boolean,
+    workspacePath?: string | null,
   ): Promise<void> {
     try {
-      await setSkillForAgentTauri(skillName, agentId, enabled);
+      await setSkillForAgentTauri(skillName, agentId, enabled, workspacePath);
     } catch (error) {
       throw new Error(
         `Failed to ${enabled ? "enable" : "disable"} ${skillName} for ${agentId}: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
+  },
+
+  async moveSkillScope(
+    skillName: string,
+    fromWorkspace: string | null,
+    toWorkspace: string | null,
+  ): Promise<void> {
+    try {
+      await moveSkillScopeTauri(skillName, fromWorkspace, toWorkspace);
+    } catch (error) {
+      throw new Error(
+        `Failed to move ${skillName}: ${error instanceof Error ? error.message : String(error)}`,
         { cause: error },
       );
     }

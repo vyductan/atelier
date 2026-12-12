@@ -8,6 +8,7 @@ pub mod plugins;
 pub mod symlinks;
 pub mod updates;
 pub mod usage;
+pub mod workspaces;
 
 /// Tests that point HOME at a temp folder hold this, so they never overlap.
 #[cfg(test)]

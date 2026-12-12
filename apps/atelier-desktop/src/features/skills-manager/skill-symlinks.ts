@@ -62,7 +62,13 @@ export function identifySymlinkAgent(
   displayPath: string,
 ): SymlinkAgentInfo | null {
   for (const matcher of AGENT_MATCHERS) {
-    if (matcher.prefixes.some((prefix) => displayPath.startsWith(prefix))) {
+    if (
+      matcher.prefixes.some(
+        (prefix) =>
+          displayPath.startsWith(prefix) ||
+          displayPath.includes(prefix.slice(1)),
+      )
+    ) {
       return matcher.info;
     }
   }

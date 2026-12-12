@@ -40,6 +40,8 @@ pub struct PluginSkill {
     pub detail: Option<String>,
     pub installed_at: Option<String>,
     pub updated_at: Option<String>,
+    pub global_enabled: Option<bool>,
+    pub workspace_override: Option<bool>,
 }
 
 fn read_json(path: &Path) -> Option<Value> {
@@ -176,12 +178,15 @@ fn hook_events(root: &Path, manifest: &Value) -> Vec<(String, PathBuf, String)> 
         .collect()
 }
 
-/// Plugin skills from a Claude home folder (`~/.claude`).
-pub fn scan(claude_dir: &Path) -> Vec<PluginSkill> {
+fn scan_claude_with_scope(claude_dir: &Path, workspace_dir: Option<&Path>) -> Vec<PluginSkill> {
     let Some(installed) = read_json(&claude_dir.join("plugins/installed_plugins.json")) else {
         return Vec::new();
     };
-    let enabled = read_json(&claude_dir.join("settings.json"))
+    let global_enabled_map = read_json(&claude_dir.join("settings.json"))
+        .and_then(|settings| settings.get("enabledPlugins").cloned())
+        .unwrap_or(Value::Null);
+    let ws_enabled_map = workspace_dir
+        .and_then(|ws| read_json(&ws.join(".claude/settings.json")))
         .and_then(|settings| settings.get("enabledPlugins").cloned())
         .unwrap_or(Value::Null);
 
@@ -195,11 +200,21 @@ pub fn scan(claude_dir: &Path) -> Vec<PluginSkill> {
     let mut skills = Vec::new();
     for (key, installs) in keys {
         let (plugin, marketplace) = key.split_once('@').unwrap_or((key.as_str(), ""));
-        // One entry per scope; a user-scope install is the one that applies everywhere.
         let installs = installs.as_array().map(Vec::as_slice).unwrap_or_default();
-        let Some(install) = installs
-            .iter()
-            .find(|i| i.get("scope").and_then(Value::as_str) == Some("user"))
+        let project_install = workspace_dir.and_then(|ws| {
+            installs.iter().find(|i| {
+                i.get("scope").and_then(Value::as_str) == Some("project")
+                    && i.get("projectPath")
+                        .and_then(Value::as_str)
+                        .is_some_and(|p| Path::new(p) == ws)
+            })
+        });
+        let Some(install) = project_install
+            .or_else(|| {
+                installs
+                    .iter()
+                    .find(|i| i.get("scope").and_then(Value::as_str) == Some("user"))
+            })
             .or_else(|| installs.first())
         else {
             continue;
@@ -208,7 +223,17 @@ pub fn scan(claude_dir: &Path) -> Vec<PluginSkill> {
             continue;
         };
         let text = |field: &str| install.get(field).and_then(Value::as_str).map(str::to_string);
-        let is_enabled = enabled.get(key).and_then(Value::as_bool).unwrap_or(false);
+        let global_flag = global_enabled_map
+            .get(key)
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let ws_override = workspace_dir
+            .and_then(|_| ws_enabled_map.get(key).and_then(Value::as_bool));
+        let (is_enabled, global_enabled, workspace_override) = if workspace_dir.is_some() {
+            (ws_override.unwrap_or(global_flag), Some(global_flag), ws_override)
+        } else {
+            (global_flag, None, None)
+        };
 
         let found_skills = entries(&root.join("skills"), |path| {
             let manifest = path.join("SKILL.md");
@@ -246,6 +271,8 @@ pub fn scan(claude_dir: &Path) -> Vec<PluginSkill> {
                 detail,
                 installed_at: text("installedAt"),
                 updated_at: text("lastUpdated"),
+                global_enabled,
+                workspace_override,
             });
         };
         for (kind, found) in [("skill", found_skills), ("command", found_commands), ("agent", found_agents)] {
@@ -261,6 +288,16 @@ pub fn scan(claude_dir: &Path) -> Vec<PluginSkill> {
         }
     }
     skills
+}
+
+/// Plugin skills from a Claude home folder (`~/.claude`).
+pub fn scan(claude_dir: &Path) -> Vec<PluginSkill> {
+    scan_claude_with_scope(claude_dir, None)
+}
+
+/// Plugin skills evaluated for a workspace (`<ws>/.claude/settings.json` over `~/.claude/settings.json`).
+pub fn scan_for_workspace(claude_dir: &Path, workspace_dir: &Path) -> Vec<PluginSkill> {
+    scan_claude_with_scope(claude_dir, Some(workspace_dir))
 }
 
 fn skill_front_matter_name(manifest: &Path) -> Option<String> {
@@ -443,6 +480,8 @@ pub fn scan_antigravity(gemini_config_dir: &Path) -> Vec<PluginSkill> {
                 detail,
                 installed_at: installed_at.clone(),
                 updated_at: None,
+                global_enabled: None,
+                workspace_override: None,
             });
         };
 
@@ -487,6 +526,8 @@ pub fn scan_antigravity_builtin(builtin_dir: &Path) -> Vec<PluginSkill> {
             detail: None,
             installed_at: None,
             updated_at: None,
+            global_enabled: None,
+            workspace_override: None,
         })
         .collect()
 }
@@ -525,15 +566,90 @@ pub fn interpret_toggle_output(stdout: &str, stderr: &str) -> Result<(), String>
     Ok(())
 }
 
-/// Turns a whole plugin on or off, delegating to `claude plugin` or `agy plugin`.
+fn read_settings_for_edit(path: &Path) -> Result<Value, String> {
+    match fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text)
+            .map_err(|e| format!("Failed to parse {}: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::json!({})),
+        Err(e) => Err(format!("Failed to read {}: {e}", path.display())),
+    }
+}
+
+fn write_settings_atomic(path: &Path, settings: &Value) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.atelier-tmp");
+    fs::write(&tmp, text + "\n")
+        .and_then(|()| fs::rename(&tmp, path))
+        .map_err(|e| format!("Failed to write {}: {e}", path.display()))
+}
+
+pub fn set_workspace_plugin_enabled(
+    workspace_dir: &Path,
+    plugin_id: &str,
+    enabled: bool,
+) -> Result<(), String> {
+    let settings_path = workspace_dir.join(".claude/settings.json");
+    let mut settings = read_settings_for_edit(&settings_path)?;
+    let root = settings
+        .as_object_mut()
+        .ok_or_else(|| format!("{} is not a JSON object", settings_path.display()))?;
+    if !root.get("enabledPlugins").is_some_and(Value::is_object) {
+        root.insert("enabledPlugins".to_string(), serde_json::json!({}));
+    }
+    if let Some(plugins) = root.get_mut("enabledPlugins").and_then(Value::as_object_mut) {
+        plugins.insert(plugin_id.to_string(), Value::Bool(enabled));
+    }
+    write_settings_atomic(&settings_path, &settings)
+}
+
+pub fn clear_workspace_plugin_override(
+    workspace_dir: &Path,
+    plugin_id: &str,
+) -> Result<(), String> {
+    let settings_path = workspace_dir.join(".claude/settings.json");
+    if !settings_path.exists() {
+        return Ok(());
+    }
+    let mut settings = read_settings_for_edit(&settings_path)?;
+    let Some(plugins) = settings
+        .as_object_mut()
+        .and_then(|r| r.get_mut("enabledPlugins"))
+        .and_then(Value::as_object_mut)
+    else {
+        return Ok(());
+    };
+    if plugins.remove(plugin_id).is_some() {
+        write_settings_atomic(&settings_path, &settings)?;
+    }
+    Ok(())
+}
+
+/// Turns a whole plugin on or off, delegating to `claude plugin` / `agy plugin`
+/// globally or writing `<workspace>/.claude/settings.json` for a workspace.
 /// Sessions already running keep what they loaded until they reload.
 #[tauri::command]
 pub async fn set_plugin_enabled(
     plugin_id: String,
     enabled: bool,
     agent: Option<String>,
+    workspace_path: Option<String>,
 ) -> Result<(), String> {
     check_plugin_id(&plugin_id)?;
+    let scope = super::workspaces::SkillScope::resolve(workspace_path.as_deref())?;
+    if let super::workspaces::SkillScope::Workspace(ws) = scope {
+        if agent.as_deref() == Some("antigravity") {
+            return Err("Antigravity plugins are managed globally".to_string());
+        }
+        return tokio::task::spawn_blocking(move || {
+            set_workspace_plugin_enabled(&ws, &plugin_id, enabled)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+
     let verb = if enabled { "enable" } else { "disable" };
     let home = std::env::var("HOME").unwrap_or_default();
 
@@ -588,16 +704,42 @@ pub async fn set_plugin_enabled(
 }
 
 #[tauri::command]
-pub async fn get_plugin_skills() -> Result<Vec<PluginSkill>, String> {
+pub async fn clear_plugin_workspace_override(
+    plugin_id: String,
+    workspace_path: String,
+) -> Result<(), String> {
+    check_plugin_id(&plugin_id)?;
+    let scope = super::workspaces::SkillScope::resolve(Some(&workspace_path))?;
+    let super::workspaces::SkillScope::Workspace(ws) = scope else {
+        return Err("Workspace path required to clear override".to_string());
+    };
+    tokio::task::spawn_blocking(move || clear_workspace_plugin_override(&ws, &plugin_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn get_plugin_skills(
+    workspace_path: Option<String>,
+) -> Result<Vec<PluginSkill>, String> {
     let home = std::env::var("HOME").map_err(|_| "HOME is not set".to_string())?;
-    let home_path = PathBuf::from(home);
-    tokio::task::spawn_blocking(move || {
-        let mut all = scan(&home_path.join(".claude"));
-        all.extend(scan_antigravity(&home_path.join(".gemini/config")));
-        all.extend(scan_antigravity_builtin(
-            &home_path.join(".gemini/antigravity/builtin"),
-        ));
-        all
+    let home_path = PathBuf::from(&home);
+    let scope = super::workspaces::SkillScope::resolve_with_home(
+        workspace_path.as_deref(),
+        home_path.clone(),
+    )?;
+    tokio::task::spawn_blocking(move || match scope {
+        super::workspaces::SkillScope::Global(_) => {
+            let mut all = scan(&home_path.join(".claude"));
+            all.extend(scan_antigravity(&home_path.join(".gemini/config")));
+            all.extend(scan_antigravity_builtin(
+                &home_path.join(".gemini/antigravity/builtin"),
+            ));
+            all
+        }
+        super::workspaces::SkillScope::Workspace(ws) => {
+            scan_for_workspace(&home_path.join(".claude"), &ws)
+        }
     })
     .await
     .map_err(|e| e.to_string())
@@ -823,5 +965,58 @@ mod tests {
                 ("antigravity", "builtin", "antigravity", "swarm", "swarm", true, true),
             ]
         );
+    }
+
+    #[test]
+    fn workspace_plugin_overrides_preserve_existing_settings() {
+        let tmp = std::env::temp_dir().join(format!("atelier-ws-plugins-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let claude = tmp.join("home/.claude");
+        let ws = tmp.join("ws");
+        let pstack = claude.join("plugins/cache/cursor-plugins/pstack/0.15");
+        write(&pstack.join("skills/poteto-mode/SKILL.md"), "---\n---\n");
+        write(
+            &claude.join("plugins/installed_plugins.json"),
+            &serde_json::json!({
+                "version": 2,
+                "plugins": {
+                    "pstack@cursor-plugins": [{ "scope": "user", "installPath": pstack }]
+                }
+            })
+            .to_string(),
+        );
+        write(
+            &claude.join("settings.json"),
+            r#"{"enabledPlugins":{"pstack@cursor-plugins":false}}"#,
+        );
+        write(
+            &ws.join(".claude/settings.json"),
+            r#"{"enabledPlugins":{"vercel@claude-plugins-official":false},"permissions":{"deny":["Bash(git push:*)"]},"sandbox":{"enabled":true}}"#,
+        );
+
+        let before = scan_for_workspace(&claude, &ws);
+        assert_eq!(before.len(), 1);
+        assert!(!before[0].enabled);
+        assert_eq!(before[0].global_enabled, Some(false));
+        assert_eq!(before[0].workspace_override, None);
+
+        set_workspace_plugin_enabled(&ws, "pstack@cursor-plugins", true).unwrap();
+        let ws_json = read_json(&ws.join(".claude/settings.json")).unwrap();
+        assert_eq!(ws_json["permissions"]["deny"][0], "Bash(git push:*)");
+        assert_eq!(ws_json["sandbox"]["enabled"], true);
+        assert_eq!(ws_json["enabledPlugins"]["vercel@claude-plugins-official"], false);
+        assert_eq!(ws_json["enabledPlugins"]["pstack@cursor-plugins"], true);
+
+        let after = scan_for_workspace(&claude, &ws);
+        assert!(after[0].enabled);
+        assert_eq!(after[0].global_enabled, Some(false));
+        assert_eq!(after[0].workspace_override, Some(true));
+
+        clear_workspace_plugin_override(&ws, "pstack@cursor-plugins").unwrap();
+        let cleared = scan_for_workspace(&claude, &ws);
+        assert!(!cleared[0].enabled);
+        assert_eq!(cleared[0].workspace_override, None);
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

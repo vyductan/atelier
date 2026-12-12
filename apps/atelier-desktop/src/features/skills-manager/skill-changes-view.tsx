@@ -39,10 +39,12 @@ function Section({
 /** The pending update, read from GitHub when this view opens. */
 function PendingUpdate({
   name,
+  workspacePath,
   updating,
   onUpdate,
 }: {
   name: string;
+  workspacePath: string | null;
   updating: boolean;
   onUpdate: () => void;
 }) {
@@ -50,7 +52,7 @@ function PendingUpdate({
 
   useEffect(() => {
     let live = true;
-    previewSkillUpdate(name)
+    previewSkillUpdate(name, workspacePath)
       .then((data) => {
         if (live) setPreview({ data });
       })
@@ -60,7 +62,7 @@ function PendingUpdate({
     return () => {
       live = false;
     };
-  }, [name]);
+  }, [name, workspacePath]);
 
   const data = preview && "data" in preview ? preview.data : null;
   return (
@@ -173,12 +175,14 @@ function PendingUpdate({
  */
 export function SkillChangesView({
   name,
+  workspacePath,
   outdated,
   updating,
   onUpdate,
   onViewed,
 }: {
   name: string;
+  workspacePath: string | null;
   outdated: boolean;
   updating: boolean;
   onUpdate: () => void;
@@ -195,7 +199,7 @@ export function SkillChangesView({
   useEffect(() => {
     if (updating) return;
     let live = true;
-    getSkillChanges(name)
+    getSkillChanges(name, workspacePath)
       .then((data) => {
         if (live) setHistory({ data });
       })
@@ -205,13 +209,18 @@ export function SkillChangesView({
     return () => {
       live = false;
     };
-  }, [name, updating]);
+  }, [name, updating, workspacePath]);
 
   const data = history && "data" in history ? history.data : null;
   return (
     <div className="h-full overflow-y-auto pr-1">
       {outdated ? (
-        <PendingUpdate name={name} updating={updating} onUpdate={onUpdate} />
+        <PendingUpdate
+          name={name}
+          workspacePath={workspacePath}
+          updating={updating}
+          onUpdate={onUpdate}
+        />
       ) : null}
       <Section
         title="Content changes"
@@ -264,8 +273,8 @@ export function SkillChangesView({
                     </>
                   ) : (
                     <p className="text-xs text-muted-foreground">
-                      No diff: this update ran outside Atelier, which only
-                      saw that the files had changed.
+                      No diff: this update ran outside Atelier, which only saw
+                      that the files had changed.
                     </p>
                   )}
                 </div>

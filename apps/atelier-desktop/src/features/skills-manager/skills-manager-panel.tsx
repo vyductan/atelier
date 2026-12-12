@@ -1,5 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, Bot, Compass, Folder, Search } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
+import {
+  AlertCircle,
+  ArrowUpCircle,
+  Bot,
+  Compass,
+  Folder,
+  FolderPlus,
+  Globe,
+  RefreshCw,
+  Search,
+  X,
+} from "lucide-react";
 
 import { Input } from "@acme/ui/components/input";
 import {
@@ -14,17 +26,60 @@ import type {
   Skill,
   SkillUsageReport,
 } from "../../lib/skills-client";
-import type { PluginAgent, SkillMeta } from "../../lib/tauri";
+import type { PluginAgent, SkillMeta, SkillWorkspace } from "../../lib/tauri";
 import { skillsClient } from "../../lib/skills-client";
-import { installSkill } from "../../lib/tauri";
+import {
+  addSkillWorkspace,
+  installSkill,
+  listSkillWorkspaces,
+  removeSkillWorkspace,
+} from "../../lib/tauri";
 import { useToastStore } from "../../store/toast-store";
 import { InstalledSkillsTable } from "./installed-skills-table";
-import { setPluginFlag } from "./plugin-groups";
+import { clearPluginOverrideFlag, setPluginFlag } from "./plugin-groups";
 import { SkillListItem } from "./skill-list-item";
 import { useSkillUpdates } from "./use-skill-updates";
+import {
+  buildAllScopeTargets,
+  buildMoveTargets,
+  computeInheritedGlobal,
+  formatAllScopesProgress,
+  formatAllScopesUpdateToast,
+} from "./workspace-scope";
+
+const ACTIVE_SCOPE_STORAGE_KEY = "atelier.skills.activeScope";
 
 export function SkillsManagerPanel() {
   const [activeTab, setActiveTab] = useState("installed");
+
+  // Multi-workspace scope state (null = Global (~))
+  const [workspaces, setWorkspaces] = useState<SkillWorkspace[]>([]);
+  const [activeScope, setActiveScope] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(ACTIVE_SCOPE_STORAGE_KEY) || null;
+    } catch {
+      return null;
+    }
+  });
+  const activeScopeRef = useRef<string | null>(activeScope);
+  const [globalSkillsSnapshot, setGlobalSkillsSnapshot] = useState<
+    InstalledSkill[] | null
+  >(null);
+  const hasGlobalSnapshotRef = useRef(false);
+
+  const selectScope = useCallback((next: string | null) => {
+    activeScopeRef.current = next;
+    setActiveScope(next);
+    try {
+      if (next === null) {
+        localStorage.removeItem(ACTIVE_SCOPE_STORAGE_KEY);
+      } else {
+        localStorage.setItem(ACTIVE_SCOPE_STORAGE_KEY, next);
+      }
+    } catch {
+      // Ignore storage errors in restricted contexts.
+    }
+  }, []);
 
   // Discover state
   const [searchQuery, setSearchQuery] = useState("");
@@ -47,16 +102,65 @@ export function SkillsManagerPanel() {
   const [uninstallingSkillName, setUninstallingSkillName] = useState<
     string | null
   >(null);
+  const [uninstallingGroupKey, setUninstallingGroupKey] = useState<
+    string | null
+  >(null);
   const [togglingSkillName, setTogglingSkillName] = useState<string | null>(
     null,
   );
   const [togglingGroupKey, setTogglingGroupKey] = useState<string | null>(null);
+  const [movingKey, setMovingKey] = useState<string | null>(null);
 
   const { addToast } = useToastStore();
-  const skillUpdates = useSkillUpdates(activeTab === "installed");
+  const skillUpdates = useSkillUpdates(activeTab === "installed", activeScope);
+
+  useEffect(() => {
+    activeScopeRef.current = activeScope;
+  }, [activeScope]);
+
+  // Load registered workspaces on mount and reconcile persisted activeScope.
+  useEffect(() => {
+    let live = true;
+    listSkillWorkspaces()
+      .then((loaded) => {
+        if (!live) return;
+        setWorkspaces(loaded);
+        if (
+          activeScopeRef.current !== null &&
+          !loaded.some((w) => w.path === activeScopeRef.current)
+        ) {
+          selectScope(null);
+        }
+      })
+      .catch((error_: unknown) => {
+        console.error("Failed to list skill workspaces:", error_);
+      });
+    return () => {
+      live = false;
+    };
+  }, [selectScope]);
+
+  const activeWorkspace = useMemo(
+    () =>
+      activeScope
+        ? (workspaces.find((w) => w.path === activeScope) ?? null)
+        : null,
+    [activeScope, workspaces],
+  );
+  const activeScopeLabel = activeWorkspace?.name ?? "Global (~)";
+  const allScopeTargets = useMemo(
+    () => buildAllScopeTargets(workspaces),
+    [workspaces],
+  );
 
   const handleUpdate = async (skillNames: string[]) => {
-    if (skillUpdates.updating || skillNames.length === 0) return;
+    if (
+      skillUpdates.updating ||
+      skillUpdates.updatingAll ||
+      skillNames.length === 0
+    ) {
+      return;
+    }
     const { failed, changed } = await skillUpdates.update(skillNames);
     const done = skillNames.length - failed.length;
     // Name what really changed: an update run can leave a skill's files as they were.
@@ -78,6 +182,24 @@ export function SkillsManagerPanel() {
       );
     void fetchInstalledSkills({ quiet: true });
   };
+
+  const handleUpdateAllScopes = async () => {
+    if (
+      skillUpdates.checking ||
+      skillUpdates.updating ||
+      skillUpdates.updatingAll ||
+      allScopeTargets.length === 0
+    ) {
+      return;
+    }
+    const result = await skillUpdates.updateAllScopes(allScopeTargets);
+    const toast = formatAllScopesUpdateToast(result);
+    addToast(toast.message, toast.variant);
+    if (result.updatedCount > 0) {
+      void fetchInstalledSkills({ quiet: true, refreshGlobalSnapshot: true });
+    }
+  };
+
   useEffect(() => {
     let cancelled = false;
     const loadSkills = async () => {
@@ -112,99 +234,148 @@ export function SkillsManagerPanel() {
    * mounted (folds, search, scroll survive) and history is not rescanned,
    * since a toggle does not change usage.
    */
-  const fetchInstalledSkills = async ({ quiet = false } = {}) => {
-    if (!quiet) {
-      setIsLoadingInstalled(true);
-      setInstalledError(null);
-      // Usage is extra information: it loads alongside, and a failed history
-      // scan leaves the columns at "–" instead of blocking the list.
-      skillsClient
-        .getSkillUsage()
-        .then(setSkillUsage)
-        .catch((error: unknown) => {
-          console.error("Failed to count skill usage:", error);
-        });
-    }
-    try {
-      const fetched = await skillsClient.getInstalledSkills();
-      setInstalledSkills(fetched.skills);
-      // Descriptions are extra too: rows show without them until they arrive.
-      skillsClient
-        .getSkillMeta(fetched.skills.map((skill) => skill.path))
-        .then(setSkillMeta)
-        .catch((error: unknown) => {
-          console.error("Failed to read skill descriptions:", error);
-        });
-      setSkillAgents(fetched.agents);
-    } catch (error_) {
-      // A failed quiet refresh keeps the list it has rather than blanking it.
-      if (!quiet) setInstalledError("Failed to load installed skills.");
-      console.error(error_);
-    } finally {
-      if (!quiet) setIsLoadingInstalled(false);
-    }
-  };
+  const fetchInstalledSkills = useCallback(
+    async ({
+      quiet = false,
+      refreshGlobalSnapshot = false,
+    }: { quiet?: boolean; refreshGlobalSnapshot?: boolean } = {}) => {
+      const targetScope = activeScopeRef.current;
+      if (!quiet) {
+        setIsLoadingInstalled(true);
+        setInstalledError(null);
+        // Usage is extra information: it loads alongside, and a failed history
+        // scan leaves the columns at "–" instead of blocking the list.
+        skillsClient
+          .getSkillUsage()
+          .then(setSkillUsage)
+          .catch((error_: unknown) => {
+            console.error("Failed to count skill usage:", error_);
+          });
+      }
+      try {
+        const fetched = await skillsClient.getInstalledSkills(targetScope);
+        if (activeScopeRef.current !== targetScope) return;
+        setInstalledSkills(fetched.skills);
+        if (targetScope === null) {
+          hasGlobalSnapshotRef.current = true;
+          setGlobalSkillsSnapshot(fetched.skills);
+        } else if (refreshGlobalSnapshot || !hasGlobalSnapshotRef.current) {
+          skillsClient
+            .getInstalledSkills(null)
+            .then((globalFetched) => {
+              hasGlobalSnapshotRef.current = true;
+              setGlobalSkillsSnapshot(globalFetched.skills);
+            })
+            .catch((error_: unknown) => {
+              console.error("Failed to load global skills snapshot:", error_);
+            });
+        }
+        // Descriptions are extra too: rows show without them until they arrive.
+        skillsClient
+          .getSkillMeta(fetched.skills.map((skill) => skill.path))
+          .then((metaMap) => {
+            if (activeScopeRef.current === targetScope) {
+              setSkillMeta(metaMap);
+            }
+          })
+          .catch((error_: unknown) => {
+            console.error("Failed to read skill descriptions:", error_);
+          });
+        setSkillAgents(fetched.agents);
+      } catch (error_) {
+        if (activeScopeRef.current !== targetScope) return;
+        // A failed quiet refresh keeps the list it has rather than blanking it.
+        if (!quiet) setInstalledError("Failed to load installed skills.");
+        console.error(error_);
+      } finally {
+        if (!quiet && activeScopeRef.current === targetScope) {
+          setIsLoadingInstalled(false);
+        }
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (activeTab === "installed") {
-      fetchInstalledSkills();
+      void fetchInstalledSkills();
     }
-  }, [activeTab]);
+  }, [activeTab, activeScope, fetchInstalledSkills]);
 
-  // Skills also change outside Atelier (`skills add`, a plugin installed in
-  // Claude Code, relink-skills.sh), so the list reloads on request and when
-  // the window comes back to the front. Quietly: folds, filter and scroll
-  // stay. Usage is rescanned too, since new sessions may have run meanwhile.
+  // Manual reload button handler: keeps folds, filter and scroll intact while
+  // rescanning disk state and usage transcripts.
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const lastRefresh = useRef(0);
   const refreshInstalled = async () => {
     if (isRefreshing) return;
-    lastRefresh.current = Date.now();
     setIsRefreshing(true);
     skillUpdates.refreshChanged();
     try {
       await Promise.all([
-        fetchInstalledSkills({ quiet: true }),
+        fetchInstalledSkills({ quiet: true, refreshGlobalSnapshot: true }),
         skillsClient
           .getSkillUsage()
           .then(setSkillUsage)
-          .catch((error: unknown) => {
-            console.error("Failed to count skill usage:", error);
+          .catch((error_: unknown) => {
+            console.error("Failed to count skill usage:", error_);
           }),
       ]);
     } finally {
       setIsRefreshing(false);
     }
   };
-  // The focus listener reads these through refs so it is bound once per tab.
-  const refreshRef = useRef(refreshInstalled);
-  const busyRef = useRef(false);
-  useEffect(() => {
-    refreshRef.current = refreshInstalled;
-    busyRef.current = Boolean(
-      togglingSkillName || uninstallingSkillName || skillUpdates.updating,
-    );
-  });
 
-  useEffect(() => {
-    if (activeTab !== "installed") return;
-    const onFocus = () => {
-      // Focus can fire twice (window + document); one reload is enough, and
-      // leave a toggle or update that is running to refresh on its own.
-      if (Date.now() - lastRefresh.current < 3000) return;
-      if (busyRef.current) return;
-      void refreshRef.current();
-    };
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [activeTab]);
+  const handleAddWorkspace = async () => {
+    try {
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        title: "Add Home Repo / Workspace",
+      });
+      if (typeof selected !== "string") return;
+      const added = await addSkillWorkspace(selected);
+      setWorkspaces((prev) =>
+        prev.some((w) => w.path === added.path) ? prev : [...prev, added],
+      );
+      selectScope(added.path);
+      addToast(`Added workspace ${added.name}`, "success");
+    } catch (error_: unknown) {
+      addToast(
+        error_ instanceof Error ? error_.message : "Failed to add workspace.",
+        "error",
+      );
+    }
+  };
+
+  const handleRemoveWorkspace = async (ws: SkillWorkspace) => {
+    try {
+      await removeSkillWorkspace(ws.path);
+      setWorkspaces((prev) => prev.filter((item) => item.path !== ws.path));
+      if (activeScope === ws.path) {
+        selectScope(null);
+      }
+      addToast(`Removed ${ws.name} from Atelier`, "success");
+    } catch (error_: unknown) {
+      addToast(
+        error_ instanceof Error
+          ? error_.message
+          : `Failed to remove ${ws.name}`,
+        "error",
+      );
+    }
+  };
 
   const handleInstall = async (skill: Skill) => {
     if (installingSkillId) return;
     setInstallingSkillId(skill.skillId);
     try {
-      await installSkill(skill.source);
-      addToast(`Successfully installed ${skill.name}.`, "success");
+      await installSkill(skill.source, activeScope);
+      addToast(
+        `Successfully installed ${skill.name} into ${activeScopeLabel}.`,
+        "success",
+      );
+      if (activeTab === "installed") {
+        void fetchInstalledSkills({ quiet: true, refreshGlobalSnapshot: true });
+      }
     } catch (error_: unknown) {
       addToast(
         error_ instanceof Error
@@ -217,26 +388,57 @@ export function SkillsManagerPanel() {
     }
   };
 
-  const handleUninstall = async (skillName: string) => {
-    if (uninstallingSkillName) return;
-    setUninstallingSkillName(skillName);
+  const handleUninstall = async (
+    skillNames: string[],
+    groupKey: string | null = null,
+  ) => {
+    if (
+      uninstallingSkillName ||
+      uninstallingGroupKey ||
+      skillNames.length === 0
+    ) {
+      return;
+    }
+    setUninstallingGroupKey(groupKey);
+    const failed: string[] = [];
     try {
-      await skillsClient.uninstallSkill(skillName);
-      addToast(`Successfully uninstalled ${skillName}`, "success");
-      void fetchInstalledSkills({ quiet: true });
-    } catch (error_: unknown) {
-      addToast(
-        error_ instanceof Error
-          ? error_.message
-          : `Failed to uninstall ${skillName}`,
-        "error",
-      );
+      for (const name of skillNames) {
+        setUninstallingSkillName(name);
+        try {
+          await skillsClient.uninstallSkill(name, activeScope);
+        } catch (error_: unknown) {
+          console.error(error_);
+          failed.push(
+            error_ instanceof Error && skillNames.length === 1
+              ? error_.message
+              : name,
+          );
+        }
+      }
     } finally {
       setUninstallingSkillName(null);
+      setUninstallingGroupKey(null);
     }
+    const done = skillNames.length - failed.length;
+    if (failed.length === 0) {
+      addToast(
+        skillNames.length === 1
+          ? `Uninstalled ${skillNames[0]}`
+          : `Uninstalled ${done} skills`,
+        "success",
+      );
+    } else {
+      addToast(
+        skillNames.length === 1
+          ? (failed[0] ?? `Failed to uninstall ${skillNames[0]}`)
+          : `Uninstalled ${done} of ${skillNames.length}; failed: ${failed.join(", ")}`,
+        "error",
+      );
+    }
+    void fetchInstalledSkills({ quiet: true, refreshGlobalSnapshot: true });
   };
 
-  // column "all" moves the skill out of ~/.agents/skills (off for every
+  // column "all" moves the skill out of <scope>/.agents/skills (off for every
   // agent); an agent id parks only that agent's entry. Runs one skill at a
   // time: an all-agents move rewrites the shared lock file, and parallel
   // writes would drop entries. Cells spin in turn, keyed `${name}:${column}`.
@@ -253,8 +455,8 @@ export function SkillsManagerPanel() {
       setTogglingSkillName(`${name}:${column}`);
       try {
         await (column === "all"
-          ? skillsClient.setSkillEnabled(name, enabled)
-          : skillsClient.setSkillForAgent(name, column, enabled));
+          ? skillsClient.setSkillEnabled(name, enabled, activeScope)
+          : skillsClient.setSkillForAgent(name, column, enabled, activeScope));
       } catch (error_: unknown) {
         console.error(error_);
         failed.push(
@@ -284,7 +486,7 @@ export function SkillsManagerPanel() {
         "error",
       );
     }
-    void fetchInstalledSkills({ quiet: true });
+    void fetchInstalledSkills({ quiet: true, refreshGlobalSnapshot: true });
   };
 
   const handleSetPluginEnabled = async (
@@ -295,18 +497,22 @@ export function SkillsManagerPanel() {
   ) => {
     if (togglingSkillName || togglingGroupKey) return;
     setTogglingGroupKey(groupKey);
-    // Blocks every other switch while the CLI rewrites plugin config.
+    // Blocks every other switch while the CLI or workspace settings file updates.
     setTogglingSkillName(`plugin:${pluginId}`);
     try {
-      await skillsClient.setPluginEnabled(pluginId, enabled, agent);
-      // Only the plugin's flag changed: flip it in place, no rescan.
-      setInstalledSkills((skills) =>
-        setPluginFlag(skills, pluginId, enabled, agent),
+      await skillsClient.setPluginEnabled(
+        pluginId,
+        enabled,
+        agent,
+        activeScope,
+      );
+      setInstalledSkills((current) =>
+        setPluginFlag(current, pluginId, enabled, agent, activeScope !== null),
       );
       const agentLabel =
         agent === "antigravity" ? "Antigravity" : "Claude Code";
       addToast(
-        `${enabled ? "Enabled" : "Disabled"} ${pluginId} for new ${agentLabel} sessions`,
+        `${enabled ? "Enabled" : "Disabled"} ${pluginId} for new ${agentLabel} sessions${activeWorkspace ? ` in ${activeWorkspace.name}` : ""}`,
         "success",
       );
     } catch (error_: unknown) {
@@ -322,6 +528,106 @@ export function SkillsManagerPanel() {
       setTogglingGroupKey(null);
     }
   };
+
+  const handleClearPluginOverride = async (
+    pluginId: string,
+    groupKey: string,
+  ) => {
+    if (!activeScope || togglingSkillName || togglingGroupKey) return;
+    setTogglingGroupKey(groupKey);
+    setTogglingSkillName(`plugin:${pluginId}`);
+    try {
+      await skillsClient.clearPluginWorkspaceOverride(pluginId, activeScope);
+      setInstalledSkills((current) =>
+        clearPluginOverrideFlag(current, pluginId, "claude-code"),
+      );
+      addToast(`Cleared workspace override for ${pluginId}`, "success");
+    } catch (error_: unknown) {
+      console.error(error_);
+      addToast(
+        error_ instanceof Error
+          ? error_.message
+          : `Failed to clear override for ${pluginId}`,
+        "error",
+      );
+    } finally {
+      setTogglingSkillName(null);
+      setTogglingGroupKey(null);
+    }
+  };
+
+  const moveSkillsBetween = async (
+    skillNames: string[],
+    fromWorkspace: string | null,
+    toWorkspace: string | null,
+    key: string,
+  ) => {
+    if (movingKey || skillNames.length === 0) return;
+    setMovingKey(key);
+    const failed: string[] = [];
+    for (const name of skillNames) {
+      try {
+        await skillsClient.moveSkillScope(name, fromWorkspace, toWorkspace);
+      } catch (error_: unknown) {
+        console.error(error_);
+        failed.push(
+          error_ instanceof Error && skillNames.length === 1
+            ? error_.message
+            : name,
+        );
+      }
+    }
+    setMovingKey(null);
+    const destLabel =
+      toWorkspace === null
+        ? "Global (~)"
+        : (workspaces.find((w) => w.path === toWorkspace)?.name ?? toWorkspace);
+    const done = skillNames.length - failed.length;
+    if (failed.length === 0) {
+      addToast(
+        skillNames.length === 1
+          ? `Moved ${skillNames[0]} to ${destLabel}`
+          : `Moved ${done} skills to ${destLabel}`,
+        "success",
+      );
+    } else {
+      addToast(
+        skillNames.length === 1
+          ? (failed[0] ?? "Failed to move skill")
+          : `Moved ${done} of ${skillNames.length} to ${destLabel}; failed: ${failed.join(", ")}`,
+        "error",
+      );
+    }
+    void fetchInstalledSkills({ quiet: true, refreshGlobalSnapshot: true });
+  };
+
+  const handleMoveSkills = (
+    skillNames: string[],
+    targetWorkspace: string | null,
+    key: string,
+  ) => {
+    void moveSkillsBetween(skillNames, activeScope, targetWorkspace, key);
+  };
+
+  const handleMoveFromGlobal = (skillName: string) => {
+    if (!activeScope) return;
+    void moveSkillsBetween(
+      [skillName],
+      null,
+      activeScope,
+      `inherit:${skillName}`,
+    );
+  };
+
+  const moveTargets = useMemo(
+    () => buildMoveTargets(activeScope, workspaces),
+    [activeScope, workspaces],
+  );
+
+  const inheritedGlobal = useMemo(() => {
+    if (activeScope === null || globalSkillsSnapshot === null) return null;
+    return computeInheritedGlobal(globalSkillsSnapshot, installedSkills);
+  }, [activeScope, globalSkillsSnapshot, installedSkills]);
 
   const groupedInstalledSkills = useMemo(() => {
     const groups: Record<string, InstalledSkill[]> = {};
@@ -403,6 +709,120 @@ export function SkillsManagerPanel() {
         </span>
       </header>
 
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => selectScope(null)}
+            aria-pressed={activeScope === null}
+            className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
+              activeScope === null
+                ? "border-primary/40 bg-primary/10 text-foreground"
+                : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+            }`}
+          >
+            <Globe className="size-3.5" />
+            Global (~)
+          </button>
+
+          {workspaces.map((ws) => {
+            const selected = activeScope === ws.path;
+            return (
+              <div
+                key={ws.id}
+                className={`group flex items-center rounded-md border text-xs font-medium transition ${
+                  selected
+                    ? "border-primary/40 bg-primary/10 text-foreground"
+                    : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => selectScope(ws.path)}
+                  aria-pressed={selected}
+                  title={
+                    ws.exists
+                      ? ws.displayPath
+                      : `${ws.displayPath} (folder not found on disk)`
+                  }
+                  className="flex items-center gap-1.5 py-1 pr-1.5 pl-2.5"
+                >
+                  <Folder className="size-3.5 shrink-0" />
+                  <span>{ws.name}</span>
+                  {!ws.exists ? (
+                    <span
+                      className="size-1.5 rounded-full bg-amber-500"
+                      aria-label="Folder missing"
+                    />
+                  ) : null}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleRemoveWorkspace(ws)}
+                  aria-label={`Remove ${ws.name} workspace`}
+                  title={`Unregister ${ws.name} from Atelier (keeps files on disk)`}
+                  className="mr-1 rounded p-0.5 text-muted-foreground/60 opacity-0 transition group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100"
+                >
+                  <X className="size-3" />
+                </button>
+              </div>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={() => void handleAddWorkspace()}
+            className="flex items-center gap-1 rounded-md border border-dashed px-2.5 py-1 text-xs text-muted-foreground transition hover:bg-muted/60 hover:text-foreground"
+          >
+            <FolderPlus className="size-3.5" />
+            Add workspace
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {activeWorkspace ? (
+            <span
+              className="truncate font-mono text-xs text-muted-foreground"
+              title={activeWorkspace.path}
+            >
+              {activeWorkspace.displayPath}
+            </span>
+          ) : null}
+          {activeTab === "installed" && allScopeTargets.length > 1 ? (
+            <button
+              type="button"
+              onClick={() => void handleUpdateAllScopes()}
+              disabled={
+                skillUpdates.checking ||
+                skillUpdates.updating !== null ||
+                skillUpdates.updatingAll !== null ||
+                togglingSkillName !== null ||
+                uninstallingSkillName !== null ||
+                uninstallingGroupKey !== null ||
+                movingKey !== null
+              }
+              title="Check and update skills across Global (~) and all existing workspaces"
+              className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition disabled:cursor-default disabled:opacity-60 ${
+                skillUpdates.updatingAll
+                  ? "border-primary/40 bg-primary/10 text-primary"
+                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+              }`}
+            >
+              {skillUpdates.updatingAll ? (
+                <RefreshCw className="size-3.5 animate-spin" />
+              ) : (
+                <ArrowUpCircle className="size-3.5" />
+              )}
+              <span>
+                {skillUpdates.updatingAll
+                  ? formatAllScopesProgress(skillUpdates.updatingAll)
+                  : "Update all scopes"}
+              </span>
+            </button>
+          ) : null}
+        </div>
+      </div>
+
       <Tabs
         value={activeTab}
         onValueChange={setActiveTab}
@@ -417,8 +837,8 @@ export function SkillsManagerPanel() {
           value="discover"
           className="m-0 flex flex-1 flex-col overflow-hidden border-none p-0 outline-none data-[state=inactive]:hidden"
         >
-          <div className="mb-8">
-            <div className="group relative max-w-2xl">
+          <div className="mb-8 flex flex-wrap items-center gap-3">
+            <div className="group relative w-full max-w-2xl">
               <div className="absolute -inset-0.5 rounded-xl bg-linear-to-r from-primary/30 to-violet-500/30 opacity-0 blur transition duration-500 group-focus-within:opacity-100"></div>
               <div className="relative flex items-center">
                 <Search className="absolute left-4 h-5 w-5 text-muted-foreground" />
@@ -430,6 +850,12 @@ export function SkillsManagerPanel() {
                 />
               </div>
             </div>
+            <span className="rounded-md border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground">
+              Installing into:{" "}
+              <span className="font-medium text-foreground">
+                {activeScopeLabel}
+              </span>
+            </span>
           </div>
 
           <div className="flex-1 overflow-y-auto pr-2">
@@ -519,7 +945,7 @@ export function SkillsManagerPanel() {
                 <AlertCircle className="h-10 w-10 opacity-70" />
                 <p className="text-sm font-medium">{installedError}</p>
               </div>
-            ) : installedSkills.length === 0 ? (
+            ) : activeScope === null && installedSkills.length === 0 ? (
               <div className="flex h-64 flex-col items-center justify-center gap-4 rounded-xl border border-dashed bg-muted/20 text-center">
                 <div className="flex h-16 w-16 items-center justify-center rounded-full bg-muted/50">
                   <Bot className="h-8 w-8 text-muted-foreground/60" />
@@ -532,6 +958,9 @@ export function SkillsManagerPanel() {
               </div>
             ) : (
               <InstalledSkillsTable
+                key={activeScope ?? "__global__"}
+                workspacePath={activeScope}
+                workspaceName={activeScopeLabel}
                 groups={groupedInstalledSkills}
                 agents={skillAgents}
                 togglingSkillName={togglingSkillName}
@@ -540,7 +969,10 @@ export function SkillsManagerPanel() {
                   void handleSetEnabled(skillNames, column, enabled, groupKey)
                 }
                 uninstallingSkillName={uninstallingSkillName}
-                onUninstall={(skillName) => void handleUninstall(skillName)}
+                uninstallingGroupKey={uninstallingGroupKey}
+                onUninstall={(skillNames, groupKey) =>
+                  void handleUninstall(skillNames, groupKey)
+                }
                 onSetPluginEnabled={(pluginId, agent, enabled, groupKey) =>
                   void handleSetPluginEnabled(
                     pluginId,
@@ -549,6 +981,15 @@ export function SkillsManagerPanel() {
                     groupKey,
                   )
                 }
+                onClearPluginOverride={(pluginId, groupKey) =>
+                  void handleClearPluginOverride(pluginId, groupKey)
+                }
+                moveTargets={moveTargets}
+                movingKey={movingKey}
+                onMoveSkills={handleMoveSkills}
+                onMoveFromGlobal={handleMoveFromGlobal}
+                inheritedGlobal={inheritedGlobal}
+                onJumpToGlobal={() => selectScope(null)}
                 usage={skillUsage}
                 meta={skillMeta}
                 updates={skillUpdates}

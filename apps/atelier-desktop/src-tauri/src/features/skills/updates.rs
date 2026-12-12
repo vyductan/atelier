@@ -7,7 +7,8 @@
 //! call per source repo (60/hour without a token): run it on demand, not on
 //! a timer.
 
-use super::commands::run_pnpm;
+use super::commands::run_pnpm_in;
+use super::workspaces::SkillScope;
 
 /// `run_pnpm` hands its arguments to `sh -c` unquoted, so a name must not be
 /// able to carry shell syntax. skills.sh names are kebab-case anyway.
@@ -68,40 +69,101 @@ fn output_error(output: &std::process::Output) -> String {
     strip_ansi(text.trim())
 }
 
-#[tauri::command]
-pub async fn check_skill_updates() -> Result<Vec<String>, String> {
-    let output = run_pnpm(&["dlx", "skills", "check", "--global"])
-        .map_err(|e| format!("Failed to run pnpm dlx skills check: {e}"))?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let outdated = parse_outdated(&stdout);
-    // Like `npm outdated`, it exits 1 when it found updates, so the exit
-    // code alone cannot tell "updates found" from a failed check.
-    if output.status.success() || !outdated.is_empty() {
-        return Ok(outdated);
+fn has_tracked_skills(lock_path: &std::path::Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(lock_path) else {
+        return false;
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    json.get("skills")
+        .and_then(|s| s.as_object())
+        .is_some_and(|skills| !skills.is_empty())
+}
+
+fn build_check_args(scope: &SkillScope) -> (Vec<&'static str>, Option<&std::path::Path>) {
+    match scope {
+        SkillScope::Global(_) => (vec!["dlx", "skills", "check", "--global"], None),
+        SkillScope::Workspace(ws) => (vec!["dlx", "skills", "check", "--project"], Some(ws)),
     }
-    Err(output_error(&output))
+}
+
+fn build_update_args<'a>(
+    scope: &'a SkillScope,
+    skill_name: &'a str,
+) -> (Vec<&'a str>, Option<&'a std::path::Path>) {
+    match scope {
+        SkillScope::Global(_) => (
+            vec!["dlx", "skills", "update", skill_name, "--global", "--yes"],
+            None,
+        ),
+        SkillScope::Workspace(ws) => (
+            vec!["dlx", "skills", "update", skill_name, "--project", "--yes"],
+            Some(ws),
+        ),
+    }
+}
+
+#[tauri::command]
+pub async fn check_skill_updates(workspace_path: Option<String>) -> Result<Vec<String>, String> {
+    let scope = SkillScope::resolve(workspace_path.as_deref())?;
+    tokio::task::spawn_blocking(move || {
+        if !has_tracked_skills(&scope.lock_path()) {
+            return Ok(Vec::new());
+        }
+        let (args, cwd) = build_check_args(&scope);
+        let output = run_pnpm_in(&args, cwd)
+            .map_err(|e| format!("Failed to run pnpm dlx skills check: {e}"))?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let outdated = parse_outdated(&stdout);
+        // Like `npm outdated`, it exits 1 when it found updates, so the exit
+        // code alone cannot tell "updates found" from a failed check.
+        if output.status.success() || !outdated.is_empty() {
+            return Ok(outdated);
+        }
+        let combined = strip_ansi(&format!(
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        ))
+        .to_lowercase();
+        if combined.contains("no project skills") || combined.contains("no skills found") {
+            return Ok(Vec::new());
+        }
+        Err(output_error(&output))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 /// True when the update changed the skill's files (a content change).
-pub async fn update_skill(skill_name: String) -> Result<bool, String> {
+pub async fn update_skill(
+    skill_name: String,
+    workspace_path: Option<String>,
+) -> Result<bool, String> {
     check_safe_name(&skill_name)?;
-    let before = super::changes::before_update(&skill_name)?;
-    let output = run_pnpm(&["dlx", "skills", "update", &skill_name, "--global", "--yes"])
-        .map_err(|e| format!("Failed to run pnpm dlx skills update: {e}"))?;
-    let stdout = strip_ansi(&String::from_utf8_lossy(&output.stdout));
-    // It reports a failed update on stdout and may still exit 0.
-    if !output.status.success() || stdout.contains("Failed to update") {
-        return Err(output_error(&output));
-    }
-    // The update itself went through; a failure to record it only costs history.
-    match super::changes::after_update(&skill_name, before) {
-        Ok(changed) => Ok(changed),
-        Err(e) => {
-            eprintln!("Failed to record the content change of {skill_name}: {e}");
-            Ok(false)
+    let scope = SkillScope::resolve(workspace_path.as_deref())?;
+    tokio::task::spawn_blocking(move || {
+        let before = super::changes::before_update(&scope, &skill_name)?;
+        let (args, cwd) = build_update_args(&scope, &skill_name);
+        let output = run_pnpm_in(&args, cwd)
+            .map_err(|e| format!("Failed to run pnpm dlx skills update: {e}"))?;
+        let stdout = strip_ansi(&String::from_utf8_lossy(&output.stdout));
+        // It reports a failed update on stdout and may still exit 0.
+        if !output.status.success() || stdout.contains("Failed to update") {
+            return Err(output_error(&output));
         }
-    }
+        // The update itself went through; a failure to record it only costs history.
+        match super::changes::after_update(&scope, &skill_name, before) {
+            Ok(changed) => Ok(changed),
+            Err(e) => {
+                eprintln!("Failed to record the content change of {skill_name}: {e}");
+                Ok(false)
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
@@ -125,5 +187,60 @@ mod tests {
             assert!(check_safe_name(bad).is_err(), "{bad:?} should be rejected");
         }
         assert!(check_safe_name("grill-with-docs").is_ok());
+    }
+
+    #[test]
+    fn has_tracked_skills_detects_missing_empty_and_populated_locks() {
+        let dir = std::env::temp_dir().join(format!("atelier-lock-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let lock = dir.join("skills-lock.json");
+        assert!(!has_tracked_skills(&lock));
+
+        std::fs::write(&lock, "not valid json").unwrap();
+        assert!(!has_tracked_skills(&lock));
+
+        std::fs::write(&lock, r#"{"version":1,"skills":{}}"#).unwrap();
+        assert!(!has_tracked_skills(&lock));
+
+        std::fs::write(
+            &lock,
+            r#"{"version":1,"skills":{"tdd":{"source":"mattpocock/skills","computedHash":"abc"}}}"#,
+        )
+        .unwrap();
+        assert!(has_tracked_skills(&lock));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_and_update_args_pin_scope_flags() {
+        let home = std::path::PathBuf::from("/tmp/home");
+        let ws = std::path::PathBuf::from("/tmp/ws");
+        let global = SkillScope::Global(home);
+        let workspace = SkillScope::Workspace(ws.clone());
+
+        let (g_check, g_check_cwd) = build_check_args(&global);
+        assert_eq!(g_check, ["dlx", "skills", "check", "--global"]);
+        assert_eq!(g_check_cwd, None);
+
+        let (w_check, w_check_cwd) = build_check_args(&workspace);
+        assert_eq!(w_check, ["dlx", "skills", "check", "--project"]);
+        assert_eq!(w_check_cwd, Some(ws.as_path()));
+
+        let (g_upd, g_upd_cwd) = build_update_args(&global, "archify");
+        assert_eq!(
+            g_upd,
+            ["dlx", "skills", "update", "archify", "--global", "--yes"]
+        );
+        assert_eq!(g_upd_cwd, None);
+
+        let (w_upd, w_upd_cwd) = build_update_args(&workspace, "tdd");
+        assert_eq!(
+            w_upd,
+            ["dlx", "skills", "update", "tdd", "--project", "--yes"]
+        );
+        assert_eq!(w_upd_cwd, Some(ws.as_path()));
     }
 }

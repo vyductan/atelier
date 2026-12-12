@@ -24,6 +24,8 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::workspaces::SkillScope;
+
 const KEEP: usize = 5;
 /// A patch bigger than this is cut when sent to the UI, not when stored.
 const MAX_PATCH_BYTES: usize = 256 * 1024;
@@ -34,12 +36,8 @@ fn home() -> Result<PathBuf, String> {
         .map_err(|_| "HOME is not set".to_string())
 }
 
-fn lock_path(home: &Path) -> PathBuf {
-    home.join(".agents/.skill-lock.json")
-}
-
-fn store_dir(home: &Path) -> PathBuf {
-    home.join(".atelier/skills")
+fn store_dir(home: &Path, scope: &SkillScope) -> PathBuf {
+    scope.changes_store_dir(home)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -51,8 +49,8 @@ pub(super) struct LockEntry {
     pub installed_at: Option<String>,
 }
 
-pub(super) fn read_lock(home: &Path) -> Result<BTreeMap<String, LockEntry>, String> {
-    let text = match fs::read_to_string(lock_path(home)) {
+pub(super) fn read_lock(scope: &SkillScope) -> Result<BTreeMap<String, LockEntry>, String> {
+    let text = match fs::read_to_string(scope.lock_path()) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
         Err(e) => return Err(format!("Failed to read the skills lock: {e}")),
@@ -65,7 +63,8 @@ pub(super) fn read_lock(home: &Path) -> Result<BTreeMap<String, LockEntry>, Stri
     };
     for (name, skill) in skills {
         let field = |key: &str| skill.get(key).and_then(Value::as_str).map(str::to_string);
-        let (Some(source), Some(hash)) = (field("source"), field("skillFolderHash")) else {
+        let hash = field("skillFolderHash").or_else(|| field("computedHash"));
+        let (Some(source), Some(hash)) = (field("source"), hash) else {
             continue;
         };
         entries.insert(
@@ -131,8 +130,8 @@ fn check_name(name: &str) -> Result<(), String> {
     }
 }
 
-fn changes_dir(home: &Path, name: &str) -> PathBuf {
-    store_dir(home).join("changes").join(name)
+fn changes_dir(home: &Path, scope: &SkillScope, name: &str) -> PathBuf {
+    store_dir(home, scope).join("changes").join(name)
 }
 
 fn read_index(dir: &Path) -> Vec<ChangeRecord> {
@@ -155,11 +154,12 @@ fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
 /// Adds a record (and its patch) newest-first, dropping those past KEEP.
 fn append_change(
     home: &Path,
+    scope: &SkillScope,
     name: &str,
     mut record: ChangeRecord,
     patch: Option<&str>,
 ) -> Result<(), String> {
-    let dir = changes_dir(home, name);
+    let dir = changes_dir(home, scope, name);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     if let Some(patch) = patch {
         let file = format!("{}.patch", record.at.replace([':', '.'], "-"));
@@ -182,12 +182,12 @@ fn now() -> String {
 
 type Seen = BTreeMap<String, LockEntry>;
 
-fn seen_path(home: &Path) -> PathBuf {
-    store_dir(home).join("seen-lock.json")
+fn seen_path(home: &Path, scope: &SkillScope) -> PathBuf {
+    store_dir(home, scope).join("seen-lock.json")
 }
 
-fn read_seen(home: &Path) -> Seen {
-    fs::read_to_string(seen_path(home))
+fn read_seen(home: &Path, scope: &SkillScope) -> Seen {
+    fs::read_to_string(seen_path(home, scope))
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default()
@@ -197,9 +197,9 @@ fn read_seen(home: &Path) -> Seen {
 /// Atelier last looked: updated from a terminal. A name seen for the first
 /// time is a new install, not a change. Names gone from the lock stay in
 /// the seen copy, so disabling and re-enabling a skill is not a change.
-pub(super) fn reconcile(home: &Path) -> Result<(), String> {
-    let lock = read_lock(home)?;
-    let mut seen = read_seen(home);
+pub(super) fn reconcile(home: &Path, scope: &SkillScope) -> Result<(), String> {
+    let lock = read_lock(scope)?;
+    let mut seen = read_seen(home, scope);
     let first_run = seen.is_empty();
     let mut dirty = false;
     for (name, entry) in &lock {
@@ -208,6 +208,7 @@ pub(super) fn reconcile(home: &Path) -> Result<(), String> {
             Some(old) if old.hash != entry.hash && !first_run && check_name(name).is_ok() => {
                 append_change(
                     home,
+                    scope,
                     name,
                     ChangeRecord {
                         at: now(),
@@ -228,7 +229,7 @@ pub(super) fn reconcile(home: &Path) -> Result<(), String> {
         dirty = true;
     }
     if dirty {
-        write_json(&seen_path(home), &seen)?;
+        write_json(&seen_path(home, scope), &seen)?;
     }
     Ok(())
 }
@@ -256,12 +257,12 @@ impl Drop for Snapshot {
 
 /// Call before running `skills update <name>`: settles any outside change
 /// first, then copies the skill's folder aside.
-pub(super) fn before_update(name: &str) -> Result<Before, String> {
+pub(super) fn before_update(scope: &SkillScope, name: &str) -> Result<Before, String> {
     check_name(name)?;
     let home = home()?;
-    reconcile(&home)?;
-    let entry = read_lock(&home)?.remove(name);
-    let folder = home.join(".agents/skills").join(name);
+    reconcile(&home, scope)?;
+    let entry = read_lock(scope)?.remove(name);
+    let folder = scope.skills_dir().join(name);
     let snapshot = if folder.is_dir() {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -280,28 +281,38 @@ pub(super) fn before_update(name: &str) -> Result<Before, String> {
 
 /// Call after a successful update: records a content change when the
 /// folder hash moved, with the diff against the snapshot. True when it did.
-pub(super) fn after_update(name: &str, before: Before) -> Result<bool, String> {
+pub(super) fn after_update(
+    scope: &SkillScope,
+    name: &str,
+    before: Before,
+) -> Result<bool, String> {
     let home = home()?;
-    record_update(&home, name, before)
+    record_update(&home, scope, name, before)
 }
 
-fn record_update(home: &Path, name: &str, before: Before) -> Result<bool, String> {
-    let Some(after) = read_lock(home)?.remove(name) else {
+fn record_update(
+    home: &Path,
+    scope: &SkillScope,
+    name: &str,
+    before: Before,
+) -> Result<bool, String> {
+    let Some(after) = read_lock(scope)?.remove(name) else {
         return Ok(false);
     };
-    let mut seen = read_seen(home);
+    let mut seen = read_seen(home, scope);
     seen.insert(name.to_string(), after.clone());
     let changed = before.entry.as_ref().is_some_and(|old| old.hash != after.hash);
     if let Some(old) = before.entry.filter(|_| changed) {
         let patch = match &before.snapshot {
             Some(tmp) => Some(diff_folders(
                 &tmp.path().join("before"),
-                &home.join(".agents/skills").join(name),
+                &scope.skills_dir().join(name),
             )?),
             None => None,
         };
         append_change(
             home,
+            scope,
             name,
             ChangeRecord {
                 at: now(),
@@ -316,17 +327,17 @@ fn record_update(home: &Path, name: &str, before: Before) -> Result<bool, String
             patch.as_deref().filter(|p| !p.is_empty()),
         )?;
     }
-    write_json(&seen_path(home), &seen)?;
+    write_json(&seen_path(home, scope), &seen)?;
     Ok(changed)
 }
 
 /// How long an unopened content change keeps its mark in the list.
 const UNVIEWED_DAYS: i64 = 7;
 
-fn unviewed(home: &Path) -> Result<Vec<String>, String> {
-    reconcile(home)?;
+fn unviewed(home: &Path, scope: &SkillScope) -> Result<Vec<String>, String> {
+    reconcile(home, scope)?;
     let cutoff = chrono::Utc::now() - chrono::Duration::days(UNVIEWED_DAYS);
-    let Ok(dirs) = fs::read_dir(store_dir(home).join("changes")) else {
+    let Ok(dirs) = fs::read_dir(store_dir(home, scope).join("changes")) else {
         return Ok(Vec::new());
     };
     let mut names: Vec<String> = dirs
@@ -347,14 +358,23 @@ fn unviewed(home: &Path) -> Result<Vec<String>, String> {
 /// Skills with a content change from the last week that the owner has not
 /// opened yet. Also notices updates run outside Atelier.
 #[tauri::command]
-pub async fn list_unviewed_skill_changes() -> Result<Vec<String>, String> {
-    unviewed(&home()?)
+pub async fn list_unviewed_skill_changes(
+    workspace_path: Option<String>,
+) -> Result<Vec<String>, String> {
+    let home = home()?;
+    let scope = SkillScope::resolve_with_home(workspace_path.as_deref(), home.clone())?;
+    unviewed(&home, &scope)
 }
 
 #[tauri::command]
-pub async fn mark_skill_changes_viewed(skill_name: String) -> Result<(), String> {
+pub async fn mark_skill_changes_viewed(
+    skill_name: String,
+    workspace_path: Option<String>,
+) -> Result<(), String> {
     check_name(&skill_name)?;
-    let dir = changes_dir(&home()?, &skill_name);
+    let home = home()?;
+    let scope = SkillScope::resolve_with_home(workspace_path.as_deref(), home.clone())?;
+    let dir = changes_dir(&home, &scope, &skill_name);
     let mut index = read_index(&dir);
     if index.iter().all(|record| record.viewed) {
         return Ok(());
@@ -419,12 +439,16 @@ pub struct SkillChanges {
 }
 
 #[tauri::command]
-pub async fn get_skill_changes(skill_name: String) -> Result<SkillChanges, String> {
+pub async fn get_skill_changes(
+    skill_name: String,
+    workspace_path: Option<String>,
+) -> Result<SkillChanges, String> {
     check_name(&skill_name)?;
     let home = home()?;
-    reconcile(&home)?;
-    let entry = read_lock(&home)?.remove(&skill_name);
-    let dir = changes_dir(&home, &skill_name);
+    let scope = SkillScope::resolve_with_home(workspace_path.as_deref(), home.clone())?;
+    reconcile(&home, &scope)?;
+    let entry = read_lock(&scope)?.remove(&skill_name);
+    let dir = changes_dir(&home, &scope, &skill_name);
     let changes = read_index(&dir)
         .into_iter()
         .map(|record| {
@@ -538,9 +562,13 @@ async fn github_get(client: &reqwest::Client, token: &Option<String>, url: &str)
 }
 
 #[tauri::command]
-pub async fn preview_skill_update(skill_name: String) -> Result<UpdatePreview, String> {
+pub async fn preview_skill_update(
+    skill_name: String,
+    workspace_path: Option<String>,
+) -> Result<UpdatePreview, String> {
     check_name(&skill_name)?;
-    let entry = read_lock(&home()?)?
+    let scope = SkillScope::resolve(workspace_path.as_deref())?;
+    let entry = read_lock(&scope)?
         .remove(&skill_name)
         .ok_or_else(|| format!("{skill_name} is not installed through skills.sh"))?;
     check_repo(&entry.source)?;
@@ -628,7 +656,12 @@ pub async fn preview_skill_update(skill_name: String) -> Result<UpdatePreview, S
 mod tests {
     use super::*;
 
-    fn write_lock(home: &Path, skills: &[(&str, &str, &str)]) {
+    fn write_lock(scope: &SkillScope, skills: &[(&str, &str, &str)]) {
+        let hash_key = if scope.is_workspace() {
+            "computedHash"
+        } else {
+            "skillFolderHash"
+        };
         let skills: serde_json::Map<String, Value> = skills
             .iter()
             .map(|(name, hash, commit)| {
@@ -636,15 +669,16 @@ mod tests {
                     (*name).to_string(),
                     serde_json::json!({
                         "source": "o/r", "skillPath": format!("skills/{name}/SKILL.md"),
-                        "skillFolderHash": hash, "commit": commit,
+                        hash_key: hash, "commit": commit,
                         "installedAt": "2026-09-10T00:00:00.000Z",
                     }),
                 )
             })
             .collect();
-        fs::create_dir_all(home.join(".agents")).unwrap();
+        let lock_file = scope.lock_path();
+        fs::create_dir_all(lock_file.parent().unwrap()).unwrap();
         fs::write(
-            lock_path(home),
+            lock_file,
             serde_json::json!({ "version": 3, "skills": skills }).to_string(),
         )
         .unwrap();
@@ -667,56 +701,59 @@ mod tests {
         let _guard = crate::features::skills::TEST_HOME.lock().unwrap();
         let home = std::env::temp_dir().join(format!("atelier-changes-{}", std::process::id()));
         let _ = fs::remove_dir_all(&home);
+        let scope = SkillScope::Global(home.clone());
         let folder = home.join(".agents/skills/tdd");
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("SKILL.md"), "old line\n").unwrap();
-        write_lock(&home, &[("tdd", "h1", "c1"), ("grill", "g1", "c1")]);
+        write_lock(&scope, &[("tdd", "h1", "c1"), ("grill", "g1", "c1")]);
 
         // First look: everything is a first sighting, nothing recorded.
-        reconcile(&home).unwrap();
-        assert!(read_index(&changes_dir(&home, "tdd")).is_empty());
+        reconcile(&home, &scope).unwrap();
+        assert!(read_index(&changes_dir(&home, &scope, "tdd")).is_empty());
 
         // An Atelier update that moves the hash stores the diff.
         std::env::set_var("HOME", &home);
-        let before = before_update("tdd").unwrap();
+        let before = before_update(&scope, "tdd").unwrap();
         fs::write(folder.join("SKILL.md"), "new line\n").unwrap();
-        write_lock(&home, &[("tdd", "h2", "c2"), ("grill", "g1", "c1")]);
-        assert!(after_update("tdd", before).unwrap());
-        let index = read_index(&changes_dir(&home, "tdd"));
+        write_lock(&scope, &[("tdd", "h2", "c2"), ("grill", "g1", "c1")]);
+        assert!(after_update(&scope, "tdd", before).unwrap());
+        let index = read_index(&changes_dir(&home, &scope, "tdd"));
         assert_eq!(index.len(), 1);
         assert_eq!(index[0].via, "atelier");
-        let patch =
-            fs::read_to_string(changes_dir(&home, "tdd").join(index[0].patch_file.as_ref().unwrap())).unwrap();
+        let patch = fs::read_to_string(
+            changes_dir(&home, &scope, "tdd").join(index[0].patch_file.as_ref().unwrap()),
+        )
+        .unwrap();
         assert!(patch.contains("-old line") && patch.contains("+new line"), "{patch}");
         assert!(patch.contains("a/SKILL.md"), "labels stay relative: {patch}");
         assert!(!patch.contains(&home.display().to_string()));
 
         // A run that only moves the commit (same folder hash) is no change.
-        let before = before_update("tdd").unwrap();
-        write_lock(&home, &[("tdd", "h2", "c3"), ("grill", "g1", "c1")]);
-        assert!(!after_update("tdd", before).unwrap());
-        assert_eq!(read_index(&changes_dir(&home, "tdd")).len(), 1);
+        let before = before_update(&scope, "tdd").unwrap();
+        write_lock(&scope, &[("tdd", "h2", "c3"), ("grill", "g1", "c1")]);
+        assert!(!after_update(&scope, "tdd", before).unwrap());
+        assert_eq!(read_index(&changes_dir(&home, &scope, "tdd")).len(), 1);
 
         // A terminal update is found on the next look, without a diff.
-        write_lock(&home, &[("tdd", "h2", "c3"), ("grill", "g2", "c3")]);
-        reconcile(&home).unwrap();
-        let grill = read_index(&changes_dir(&home, "grill"));
+        write_lock(&scope, &[("tdd", "h2", "c3"), ("grill", "g2", "c3")]);
+        reconcile(&home, &scope).unwrap();
+        let grill = read_index(&changes_dir(&home, &scope, "grill"));
         assert_eq!(grill.len(), 1);
         assert_eq!(grill[0].via, "outside");
         assert!(grill[0].patch_file.is_none());
 
         // Both stay marked until their Changes tab is opened.
-        assert_eq!(unviewed(&home).unwrap(), ["grill", "tdd"]);
-        tauri::async_runtime::block_on(mark_skill_changes_viewed("tdd".into())).unwrap();
-        assert_eq!(unviewed(&home).unwrap(), ["grill"]);
+        assert_eq!(unviewed(&home, &scope).unwrap(), ["grill", "tdd"]);
+        tauri::async_runtime::block_on(mark_skill_changes_viewed("tdd".into(), None)).unwrap();
+        assert_eq!(unviewed(&home, &scope).unwrap(), ["grill"]);
 
         // Only the newest five survive, patches of the dropped ones removed.
         for n in 3..10 {
-            write_lock(&home, &[("tdd", &format!("h{n}"), "c"), ("grill", "g2", "c3")]);
-            reconcile(&home).unwrap();
+            write_lock(&scope, &[("tdd", &format!("h{n}"), "c"), ("grill", "g2", "c3")]);
+            reconcile(&home, &scope).unwrap();
         }
-        assert_eq!(read_index(&changes_dir(&home, "tdd")).len(), KEEP);
-        let patches = fs::read_dir(changes_dir(&home, "tdd"))
+        assert_eq!(read_index(&changes_dir(&home, &scope, "tdd")).len(), KEEP);
+        let patches = fs::read_dir(changes_dir(&home, &scope, "tdd"))
             .unwrap()
             .flatten()
             .filter(|e| e.path().extension().is_some_and(|x| x == "patch"))
@@ -724,6 +761,32 @@ mod tests {
         assert_eq!(patches, 0);
 
         fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn reads_workspace_skills_lock_with_computed_hash_and_separate_store() {
+        let base = std::env::temp_dir().join(format!("atelier-ws-changes-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let home = base.join("home");
+        let ws = base.join("ws");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(ws.join(".agents/skills/tdd")).unwrap();
+        let canon_ws = fs::canonicalize(&ws).unwrap();
+        let scope = SkillScope::Workspace(canon_ws.clone());
+        let global_scope = SkillScope::Global(home.clone());
+
+        write_lock(&scope, &[("tdd", "comp1", "c1")]);
+        let entries = read_lock(&scope).unwrap();
+        assert_eq!(entries["tdd"].hash, "comp1");
+        assert_ne!(
+            store_dir(&home, &scope),
+            store_dir(&home, &global_scope)
+        );
+        reconcile(&home, &scope).unwrap();
+        assert!(seen_path(&home, &scope).is_file());
+        assert!(!seen_path(&home, &global_scope).exists());
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
 
@@ -735,7 +798,7 @@ mod live {
     #[ignore]
     fn live_preview() {
         let name = std::env::var("SKILL").unwrap_or_else(|_| "archify".into());
-        let preview = tauri::async_runtime::block_on(super::preview_skill_update(name)).unwrap();
+        let preview = tauri::async_runtime::block_on(super::preview_skill_update(name, None)).unwrap();
         println!("{}", serde_json::to_string_pretty(&preview).unwrap().chars().take(3000).collect::<String>());
     }
 }

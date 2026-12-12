@@ -32,11 +32,14 @@ use features::skills::disable::{disable_skill, enable_skill, list_disabled_skill
 use features::skills::agent_toggle::{get_skill_agent_states, set_skill_for_agent};
 use features::skills::content::{get_skill_files, open_skill_path, read_skill_file};
 use features::skills::meta::get_skill_meta;
-use features::skills::plugins::{get_plugin_skills, set_plugin_enabled};
+use features::skills::plugins::{clear_plugin_workspace_override, get_plugin_skills, set_plugin_enabled};
 use features::skills::symlinks::{get_skill_symlinks, reveal_skill_symlink};
 use features::skills::updates::{check_skill_updates, update_skill};
 use features::skills::changes::{
     get_skill_changes, list_unviewed_skill_changes, mark_skill_changes_viewed, preview_skill_update,
+};
+use features::skills::workspaces::{
+    add_skill_workspace, list_skill_workspaces, move_skill_scope, remove_skill_workspace,
 };
 use features::power::{get_night_sleep, get_routine_wake, get_wake_schedule, set_night_sleep, set_wake_schedule};
 use features::services::commands::{
@@ -123,6 +126,7 @@ fn main() {
             get_skill_symlinks,
             reveal_skill_symlink,
             set_plugin_enabled,
+            clear_plugin_workspace_override,
             disable_skill,
             enable_skill,
             list_disabled_skills,
@@ -134,6 +138,10 @@ fn main() {
             preview_skill_update,
             list_unviewed_skill_changes,
             mark_skill_changes_viewed,
+            list_skill_workspaces,
+            add_skill_workspace,
+            remove_skill_workspace,
+            move_skill_scope,
             list_services,
             start_service,
             set_service_at_login,

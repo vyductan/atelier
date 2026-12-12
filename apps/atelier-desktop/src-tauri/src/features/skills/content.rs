@@ -32,10 +32,21 @@ pub struct SkillFiles {
 }
 
 fn allowed_roots(home: &Path) -> Vec<PathBuf> {
-    AGENT_DIRS
+    let mut roots: Vec<PathBuf> = AGENT_DIRS
         .iter()
         .filter_map(|dir| home.join(dir).canonicalize().ok())
-        .collect()
+        .collect();
+    for ws in super::workspaces::registered_workspace_paths(home) {
+        for dir in AGENT_DIRS {
+            if let Ok(canon) = ws.join(dir).canonicalize() {
+                roots.push(canon);
+            }
+        }
+        if let Ok(canon) = ws.join("docs/agents").canonicalize() {
+            roots.push(canon);
+        }
+    }
+    roots
 }
 
 /// Canonical form of `path`, if it exists and sits inside an agent folder.
@@ -208,6 +219,34 @@ mod tests {
         assert!(read_file(&skill, "../../../secret.txt", &roots).is_err());
         assert!(read_file(&skill, "blob.bin", &roots).unwrap_err().contains("not a text file"));
         assert!(list_files(&tmp.join("home/secret.txt"), &roots).is_err());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn allows_registered_workspace_skills_but_not_workspace_secrets() {
+        let tmp = std::env::temp_dir().join(format!("atelier-ws-content-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let home = tmp.join("home");
+        let ws = tmp.join("ws");
+        fs::create_dir_all(home.join(".atelier")).unwrap();
+        fs::create_dir_all(ws.join(".agents/skills/demo")).unwrap();
+        fs::write(ws.join(".agents/skills/demo/SKILL.md"), "---\nname: demo\n---\n").unwrap();
+        fs::write(ws.join(".env"), "SECRET=1").unwrap();
+        fs::write(
+            home.join(".atelier/skill-workspaces.json"),
+            serde_json::json!({
+                "version": 1,
+                "workspaces": [{ "id": "ws", "name": "ws", "path": ws }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let roots = allowed_roots(&home);
+        let listed = list_files(&ws.join(".agents/skills/demo"), &roots).unwrap();
+        assert_eq!(listed.main, "SKILL.md");
+        assert!(list_files(&ws.join(".env"), &roots).is_err());
+
         let _ = fs::remove_dir_all(&tmp);
     }
 }

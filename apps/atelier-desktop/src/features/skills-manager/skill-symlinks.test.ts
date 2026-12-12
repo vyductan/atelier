@@ -42,6 +42,20 @@ describe("identifySymlinkAgent", () => {
       priority: 7,
     });
     expect(identifySymlinkAgent("~/.adal/skills/code-review")).toBeNull();
+    expect(
+      identifySymlinkAgent("~/Developer/vyductan/.claude/skills/ask-matt"),
+    ).toEqual({
+      id: "claude-code",
+      label: "Claude Code",
+      priority: 1,
+    });
+    expect(
+      identifySymlinkAgent("~/Developer/g-bots/.agents/skills/poteto-mode"),
+    ).toEqual({
+      id: "agents",
+      label: "Agents Store",
+      priority: 10,
+    });
   });
 });
 

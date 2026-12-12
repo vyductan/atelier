@@ -4,10 +4,10 @@
 //!   call is the model loading a skill; `<command-name>/x</command-name>` in a
 //!   user turn is the user typing a slash command.
 //! - Antigravity: `~/.gemini/antigravity/conversations/*.db` (SQLite, one per
-//!   conversation). A `view_file` of `.../skills/<name>/SKILL.md` (step type 15)
-//!   is the agent loading a skill; "requested you read and use the "x" skill"
-//!   (step type 14) is the user asking for one. Older `.pb` conversations are
-//!   encrypted and cannot be read.
+//!   conversation). A `view_file` (`AbsolutePath`) or `read_file` (`Path`) of
+//!   `.../skills/<name>/SKILL.md` (step type 15) is the agent loading a skill;
+//!   "requested you read and use the "x" skill" (step type 14) is the user
+//!   asking for one. Older `.pb` conversations are encrypted and cannot be read.
 //!
 //! Scanning is incremental: transcripts are append-only, so each file resumes
 //! from the last complete line it read; a conversation database is rescanned
@@ -21,8 +21,9 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
+/// 3: add Antigravity `read_file` loads (`"Path"`).
 /// 2: plugin skills keep their `plugin:` prefix (1 stripped it).
-const CACHE_VERSION: u32 = 2;
+const CACHE_VERSION: u32 = 3;
 const DAY_SECS: i64 = 24 * 60 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,29 +175,44 @@ fn skill_from_path(path: &str) -> Option<String> {
         .flatten()
 }
 
-/// Skills loaded by a type-15 step payload: `view_file` calls whose
-/// `AbsolutePath` is a SKILL.md. Other tools touching a SKILL.md (edits,
-/// searches) are not uses.
-pub fn parse_antigravity_loads(payload: &[u8]) -> Vec<String> {
-    const KEY: &[u8] = b"\"AbsolutePath\":\"";
-    let mut skills = Vec::new();
+fn collect_tool_loads(payload: &[u8], tool: &[u8], key: &[u8], out: &mut Vec<String>) {
     let mut cursor = 0;
-    while let Some(at) = find_bytes(payload, KEY, cursor) {
-        let start = at + KEY.len();
+    while let Some(at) = find_bytes(payload, key, cursor) {
+        let start = at + key.len();
         let Some(len) = payload[start..].iter().position(|b| *b == b'"') else { break };
         cursor = start + len;
-        // The tool name sits in the protobuf fields just before the JSON args.
-        let before = &payload[at.saturating_sub(64)..at];
-        if find_bytes(before, b"view_file", 0).is_none() {
+
+        // Anchor to the enclosing JSON object's `{` (tolerating preceding args
+        // like `"EndLine":120,`) without crossing out of this tool call.
+        let win_start = at.saturating_sub(96);
+        let Some(rel_brace) = payload[win_start..at].iter().rposition(|b| *b == b'{') else {
+            continue;
+        };
+        let brace = win_start + rel_brace;
+        if payload[brace + 1..at].contains(&b'}') {
+            continue;
+        }
+        // The protobuf tool name + field tag/length varint sits just before `{`.
+        let before_brace = &payload[brace.saturating_sub(tool.len() + 6)..brace];
+        if find_bytes(before_brace, tool, 0).is_none() {
             continue;
         }
         if let Some(skill) = std::str::from_utf8(&payload[start..cursor])
             .ok()
             .and_then(skill_from_path)
         {
-            skills.push(skill);
+            out.push(skill);
         }
     }
+}
+
+/// Skills loaded by a type-15 step payload: `view_file` (`AbsolutePath`) or
+/// `read_file` (`Path`) calls targeting a SKILL.md. Other tools touching a
+/// SKILL.md (edits, searches) are not uses.
+pub fn parse_antigravity_loads(payload: &[u8]) -> Vec<String> {
+    let mut skills = Vec::new();
+    collect_tool_loads(payload, b"view_file", b"\"AbsolutePath\":\"", &mut skills);
+    collect_tool_loads(payload, b"read_file", b"\"Path\":\"", &mut skills);
     skills
 }
 
@@ -507,6 +523,21 @@ mod tests {
         assert!(parse_antigravity_loads(edit).is_empty());
         let not_skill = b"\x1a\tview_file\"{\"AbsolutePath\":\"/repo/docs/SKILL.md\"}";
         assert!(parse_antigravity_loads(not_skill).is_empty());
+    }
+
+    #[test]
+    fn parses_antigravity_read_file_loads_only() {
+        let simple = b"\x12\tread_file\x1aB{\"Path\":\"/Users/me/.gemini/config/skills/retro/SKILL.md\"}";
+        assert_eq!(parse_antigravity_loads(simple), vec!["retro"]);
+
+        let with_args = b"\x12\tread_file\x1a]{\x22EndLine\x22:120,\x22Path\x22:\"/Users/me/.gemini/antigravity/builtin/skills/migrate-workflows/SKILL.md\",\"StartLine\":1}";
+        assert_eq!(parse_antigravity_loads(with_args), vec!["migrate-workflows"]);
+
+        let parallel = b"\x12\tread_file\x1aA{\"Path\":\"/Users/me/.gemini/config/skills/to-spec/SKILL.md\"}:\x6b\n\x18call_2\x12\tread_file\x1aD{\"Path\":\"/Users/me/.gemini/config/skills/to-tickets/SKILL.md\"}";
+        assert_eq!(parse_antigravity_loads(parallel), vec!["to-spec", "to-tickets"]);
+
+        let write_and_edit = b"\x12\tread_file\x1a\x0e{\"Path\":\"/x\"}\x12\nwrite_file\x1a@{\"Path\":\"/Users/me/.agents/skills/tdd/SKILL.md\"}\x12\tedit_file\x1a?{\"Path\":\"/Users/me/.agents/skills/pr/SKILL.md\"}";
+        assert!(parse_antigravity_loads(write_and_edit).is_empty());
     }
 
     #[test]

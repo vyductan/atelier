@@ -380,9 +380,57 @@ export async function generateSessionHandoff(
   });
 }
 
-export async function installSkill(skillSource: string): Promise<void> {
+export interface SkillWorkspace {
+  id: string;
+  name: string;
+  path: string;
+  displayPath: string;
+  exists: boolean;
+}
+
+export async function listSkillWorkspaces(): Promise<SkillWorkspace[]> {
   ensureTauri();
-  return await invoke<void>("install_skill", { skillSource });
+  return await invoke<SkillWorkspace[]>("list_skill_workspaces");
+}
+
+export async function addSkillWorkspace(
+  path: string,
+  name?: string,
+): Promise<SkillWorkspace> {
+  ensureTauri();
+  return await invoke<SkillWorkspace>("add_skill_workspace", {
+    path,
+    name: name ?? null,
+  });
+}
+
+export async function removeSkillWorkspace(path: string): Promise<void> {
+  ensureTauri();
+  return await invoke<void>("remove_skill_workspace", { path });
+}
+
+export async function moveSkillScope(
+  skillName: string,
+  fromWorkspace: string | null,
+  toWorkspace: string | null,
+): Promise<void> {
+  ensureTauri();
+  return await invoke<void>("move_skill_scope", {
+    skillName,
+    fromWorkspace,
+    toWorkspace,
+  });
+}
+
+export async function installSkill(
+  skillSource: string,
+  workspacePath?: string | null,
+): Promise<void> {
+  ensureTauri();
+  return await invoke<void>("install_skill", {
+    skillSource,
+    workspacePath: workspacePath ?? null,
+  });
 }
 
 export async function searchSkills(
@@ -393,48 +441,74 @@ export async function searchSkills(
   return await invoke<string>("search_skills", { query, limit });
 }
 
-export async function getInstalledSkills(): Promise<string> {
+export async function getInstalledSkills(
+  workspacePath?: string | null,
+): Promise<string> {
   ensureTauri();
-  return await invoke<string>("get_installed_skills");
+  return await invoke<string>("get_installed_skills", {
+    workspacePath: workspacePath ?? null,
+  });
 }
 
-export async function uninstallSkill(skillName: string): Promise<void> {
+export async function uninstallSkill(
+  skillName: string,
+  workspacePath?: string | null,
+): Promise<void> {
   ensureTauri();
-  return await invoke<void>("uninstall_skill", { skillName });
+  return await invoke<void>("uninstall_skill", {
+    skillName,
+    workspacePath: workspacePath ?? null,
+  });
 }
 
 export async function enableSkillForAgent(
   skillSource: string,
   skillName: string,
   agentName: string,
+  workspacePath?: string | null,
 ): Promise<void> {
   ensureTauri();
   return await invoke<void>("enable_skill_for_agent", {
     skillSource,
     skillName,
     agentName,
+    workspacePath: workspacePath ?? null,
   });
 }
 
 export async function disableSkillForAgent(
   skillName: string,
   agentName: string,
+  workspacePath?: string | null,
 ): Promise<void> {
   ensureTauri();
   return await invoke<void>("disable_skill_for_agent", {
     skillName,
     agentName,
+    workspacePath: workspacePath ?? null,
   });
 }
 
-export async function disableSkill(skillName: string): Promise<void> {
+export async function disableSkill(
+  skillName: string,
+  workspacePath?: string | null,
+): Promise<void> {
   ensureTauri();
-  return await invoke<void>("disable_skill", { skillName });
+  return await invoke<void>("disable_skill", {
+    skillName,
+    workspacePath: workspacePath ?? null,
+  });
 }
 
-export async function enableSkill(skillName: string): Promise<void> {
+export async function enableSkill(
+  skillName: string,
+  workspacePath?: string | null,
+): Promise<void> {
   ensureTauri();
-  return await invoke<void>("enable_skill", { skillName });
+  return await invoke<void>("enable_skill", {
+    skillName,
+    workspacePath: workspacePath ?? null,
+  });
 }
 
 /** Mirrors `DisabledSkill` in src-tauri/src/features/skills/disable.rs. */
@@ -446,9 +520,13 @@ export interface DisabledSkill {
   updatedAt: string | null;
 }
 
-export async function listDisabledSkills(): Promise<DisabledSkill[]> {
+export async function listDisabledSkills(
+  workspacePath?: string | null,
+): Promise<DisabledSkill[]> {
   ensureTauri();
-  return await invoke<DisabledSkill[]>("list_disabled_skills");
+  return await invoke<DisabledSkill[]>("list_disabled_skills", {
+    workspacePath: workspacePath ?? null,
+  });
 }
 
 /** Mirrors `AgentStates` in src-tauri/src/features/skills/agent_toggle.rs. */
@@ -459,21 +537,27 @@ export interface SkillAgentStates {
   parked: { name: string; path: string }[];
 }
 
-export async function getSkillAgentStates(): Promise<SkillAgentStates> {
+export async function getSkillAgentStates(
+  workspacePath?: string | null,
+): Promise<SkillAgentStates> {
   ensureTauri();
-  return await invoke<SkillAgentStates>("get_skill_agent_states");
+  return await invoke<SkillAgentStates>("get_skill_agent_states", {
+    workspacePath: workspacePath ?? null,
+  });
 }
 
 export async function setSkillForAgent(
   skillName: string,
   agentId: string,
   enabled: boolean,
+  workspacePath?: string | null,
 ): Promise<void> {
   ensureTauri();
   return await invoke<void>("set_skill_for_agent", {
     skillName,
     agentId,
     enabled,
+    workspacePath: workspacePath ?? null,
   });
 }
 
@@ -500,11 +584,17 @@ export interface PluginSkill {
   detail: string | null;
   installedAt: string | null;
   updatedAt: string | null;
+  globalEnabled?: boolean | null;
+  workspaceOverride?: boolean | null;
 }
 
-export async function getPluginSkills(): Promise<PluginSkill[]> {
+export async function getPluginSkills(
+  workspacePath?: string | null,
+): Promise<PluginSkill[]> {
   ensureTauri();
-  return await invoke<PluginSkill[]>("get_plugin_skills");
+  return await invoke<PluginSkill[]>("get_plugin_skills", {
+    workspacePath: workspacePath ?? null,
+  });
 }
 
 /** Front matter of a skill or command file. */
@@ -522,17 +612,30 @@ export async function getSkillMeta(
   return await invoke<Record<string, SkillMeta>>("get_skill_meta", { paths });
 }
 
-/** `pluginId` is `<plugin>@<marketplace>`; toggles via `claude plugin` or `agy plugin`. */
+/** `pluginId` is `<plugin>@<marketplace>`; toggles via `claude plugin` / `agy plugin` globally, or `<ws>/.claude/settings.json` in a workspace. */
 export async function setPluginEnabled(
   pluginId: string,
   enabled: boolean,
   agent: PluginAgent = "claude-code",
+  workspacePath?: string | null,
 ): Promise<void> {
   ensureTauri();
   return await invoke<void>("set_plugin_enabled", {
     pluginId,
     enabled,
     agent,
+    workspacePath: workspacePath ?? null,
+  });
+}
+
+export async function clearPluginWorkspaceOverride(
+  pluginId: string,
+  workspacePath: string,
+): Promise<void> {
+  ensureTauri();
+  return await invoke<void>("clear_plugin_workspace_override", {
+    pluginId,
+    workspacePath,
   });
 }
 
@@ -591,37 +694,69 @@ export interface SkillSymlinks {
   links: SkillSymlink[];
 }
 
-export async function getSkillSymlinks(path: string): Promise<SkillSymlinks> {
+export async function getSkillSymlinks(
+  path: string,
+  workspacePath?: string | null,
+): Promise<SkillSymlinks> {
   ensureTauri();
-  return await invoke<SkillSymlinks>("get_skill_symlinks", { path });
+  return await invoke<SkillSymlinks>("get_skill_symlinks", {
+    path,
+    workspacePath: workspacePath ?? null,
+  });
 }
 
-export async function revealSkillSymlink(path: string): Promise<void> {
+export async function revealSkillSymlink(
+  path: string,
+  workspacePath?: string | null,
+): Promise<void> {
   ensureTauri();
-  await invoke<void>("reveal_skill_symlink", { path });
+  await invoke<void>("reveal_skill_symlink", {
+    path,
+    workspacePath: workspacePath ?? null,
+  });
 }
 
 /** Names of installed skills with a newer version upstream (`skills check`). */
-export async function checkSkillUpdates(): Promise<string[]> {
+export async function checkSkillUpdates(
+  workspacePath?: string | null,
+): Promise<string[]> {
   ensureTauri();
-  return await invoke<string[]>("check_skill_updates");
+  return await invoke<string[]>("check_skill_updates", {
+    workspacePath: workspacePath ?? null,
+  });
 }
 
 /** Resolves true when the update changed the skill's files (a content change). */
-export async function updateSkill(skillName: string): Promise<boolean> {
+export async function updateSkill(
+  skillName: string,
+  workspacePath?: string | null,
+): Promise<boolean> {
   ensureTauri();
-  return await invoke<boolean>("update_skill", { skillName });
+  return await invoke<boolean>("update_skill", {
+    skillName,
+    workspacePath: workspacePath ?? null,
+  });
 }
 
 /** Skills with a content change from the last week whose Changes tab is unopened. */
-export async function listUnviewedSkillChanges(): Promise<string[]> {
+export async function listUnviewedSkillChanges(
+  workspacePath?: string | null,
+): Promise<string[]> {
   ensureTauri();
-  return await invoke<string[]>("list_unviewed_skill_changes");
+  return await invoke<string[]>("list_unviewed_skill_changes", {
+    workspacePath: workspacePath ?? null,
+  });
 }
 
-export async function markSkillChangesViewed(skillName: string): Promise<void> {
+export async function markSkillChangesViewed(
+  skillName: string,
+  workspacePath?: string | null,
+): Promise<void> {
   ensureTauri();
-  return await invoke<void>("mark_skill_changes_viewed", { skillName });
+  return await invoke<void>("mark_skill_changes_viewed", {
+    skillName,
+    workspacePath: workspacePath ?? null,
+  });
 }
 
 /** One content change of a skill: its files really differed after an update. */
@@ -644,9 +779,13 @@ export interface SkillChanges {
 
 export async function getSkillChanges(
   skillName: string,
+  workspacePath?: string | null,
 ): Promise<SkillChanges> {
   ensureTauri();
-  return await invoke<SkillChanges>("get_skill_changes", { skillName });
+  return await invoke<SkillChanges>("get_skill_changes", {
+    skillName,
+    workspacePath: workspacePath ?? null,
+  });
 }
 
 /** What installing a pending skill update would change, from GitHub. */
@@ -664,9 +803,11 @@ export interface SkillUpdatePreview {
 
 export async function previewSkillUpdate(
   skillName: string,
+  workspacePath?: string | null,
 ): Promise<SkillUpdatePreview> {
   ensureTauri();
   return await invoke<SkillUpdatePreview>("preview_skill_update", {
     skillName,
+    workspacePath: workspacePath ?? null,
   });
 }

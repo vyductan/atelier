@@ -60,11 +60,10 @@ fn shorten_home(path: &Path, home: &Path, canonical_home: Option<&Path>) -> Stri
     }
 }
 
-fn discover_skill_dirs(home: &Path) -> Vec<SkillDir> {
-    let canonical_home = fs::canonicalize(home).ok();
+fn discover_skill_dirs(scan_root: &Path, home: &Path, canonical_home: Option<&Path>) -> Vec<SkillDir> {
     let mut candidates: Vec<(PathBuf, bool)> = Vec::new();
 
-    let Ok(entries) = fs::read_dir(home) else {
+    let Ok(entries) = fs::read_dir(scan_root) else {
         return Vec::new();
     };
     for entry in entries.flatten() {
@@ -127,7 +126,7 @@ fn discover_skill_dirs(home: &Path) -> Vec<SkillDir> {
             let primary = paths.remove(primary_idx);
             let aliases = paths
                 .iter()
-                .map(|p| shorten_home(p, home, canonical_home.as_deref()))
+                .map(|p| shorten_home(p, home, canonical_home))
                 .collect();
             SkillDir {
                 primary,
@@ -148,12 +147,22 @@ fn status_rank(status: &str) -> u8 {
     }
 }
 
+#[cfg(test)]
 pub fn collect_symlinks(path: &Path, home: &Path) -> Result<SkillSymlinks, String> {
+    collect_symlinks_for_scope(path, home, None)
+}
+
+pub fn collect_symlinks_for_scope(
+    path: &Path,
+    home: &Path,
+    workspace: Option<&Path>,
+) -> Result<SkillSymlinks, String> {
     let canonical_home = fs::canonicalize(home).ok();
     let real = fs::canonicalize(path)
         .map_err(|e| format!("Cannot resolve {}: {e}", path.display()))?;
+    let scan_root = workspace.unwrap_or(home);
 
-    let dirs = discover_skill_dirs(home);
+    let dirs = discover_skill_dirs(scan_root, home, canonical_home.as_deref());
     let mut links = Vec::new();
     let mut seen_paths: HashSet<String> = HashSet::new();
 
@@ -182,15 +191,15 @@ pub fn collect_symlinks(path: &Path, home: &Path) -> Result<SkillSymlinks, Strin
         }
     }
 
-    // Globally disabled skills store their removed symlinks in
-    // `~/.agents/skills-disabled/.skill-lock.json` under `links[skill_name]`.
+    // Disabled skills store their removed symlinks in
+    // `<scan_root>/.agents/skills-disabled/.skill-lock.json` under `links[skill_name]`.
     if let (Ok(disabled_root), Some(parent)) = (
-        fs::canonicalize(home.join(".agents").join("skills-disabled")),
+        fs::canonicalize(scan_root.join(".agents").join("skills-disabled")),
         path.parent(),
     ) {
         if fs::canonicalize(parent).is_ok_and(|p| p == disabled_root) {
             if let Some(skill_name) = path.file_name().and_then(|n| n.to_str()) {
-                let lock_path = home
+                let lock_path = scan_root
                     .join(".agents")
                     .join("skills-disabled")
                     .join(".skill-lock.json");
@@ -244,7 +253,16 @@ pub fn collect_symlinks(path: &Path, home: &Path) -> Result<SkillSymlinks, Strin
     })
 }
 
+#[cfg(test)]
 pub fn validate_symlink_path(path: &Path, home: &Path) -> Result<PathBuf, String> {
+    validate_symlink_path_in_scope(path, home, None)
+}
+
+pub fn validate_symlink_path_in_scope(
+    path: &Path,
+    home: &Path,
+    workspace: Option<&Path>,
+) -> Result<PathBuf, String> {
     if path.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err("Path cannot contain parent directory segments".to_string());
     }
@@ -259,7 +277,14 @@ pub fn validate_symlink_path(path: &Path, home: &Path) -> Result<PathBuf, String
         .ok_or_else(|| "Symlink has no parent folder".to_string())?;
     let canonical_parent = fs::canonicalize(parent)
         .map_err(|e| format!("Cannot resolve parent of {}: {e}", path.display()))?;
-    let dirs = discover_skill_dirs(home);
+    let canonical_home = fs::canonicalize(home).ok();
+    let mut dirs = discover_skill_dirs(home, home, canonical_home.as_deref());
+    for ws in super::workspaces::registered_workspace_paths(home) {
+        dirs.extend(discover_skill_dirs(&ws, home, canonical_home.as_deref()));
+    }
+    if let Some(ws) = workspace {
+        dirs.extend(discover_skill_dirs(ws, home, canonical_home.as_deref()));
+    }
     if !dirs.iter().any(|d| d.canonical == canonical_parent) {
         return Err("Symlink is outside agent skill folders".to_string());
     }
@@ -267,18 +292,30 @@ pub fn validate_symlink_path(path: &Path, home: &Path) -> Result<PathBuf, String
 }
 
 #[tauri::command]
-pub async fn get_skill_symlinks(path: String) -> Result<SkillSymlinks, String> {
+pub async fn get_skill_symlinks(
+    path: String,
+    workspace_path: Option<String>,
+) -> Result<SkillSymlinks, String> {
     let home = home_dir()?;
-    tokio::task::spawn_blocking(move || collect_symlinks(Path::new(&path), &home))
-        .await
-        .map_err(|e| e.to_string())?
+    let scope =
+        super::workspaces::SkillScope::resolve_with_home(workspace_path.as_deref(), home.clone())?;
+    tokio::task::spawn_blocking(move || {
+        collect_symlinks_for_scope(Path::new(&path), &home, scope.as_workspace_path())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn reveal_skill_symlink(path: String) -> Result<(), String> {
+pub async fn reveal_skill_symlink(
+    path: String,
+    workspace_path: Option<String>,
+) -> Result<(), String> {
     let home = home_dir()?;
+    let scope =
+        super::workspaces::SkillScope::resolve_with_home(workspace_path.as_deref(), home.clone())?;
     let validated = tokio::task::spawn_blocking(move || {
-        validate_symlink_path(Path::new(&path), &home)
+        validate_symlink_path_in_scope(Path::new(&path), &home, scope.as_workspace_path())
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -442,5 +479,35 @@ mod tests {
         assert!(validate_symlink_path(&outside_link, &home).is_err());
 
         let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn collects_and_validates_workspace_symlinks() {
+        let base = temp_home("ws-links");
+        let home = base.join("home");
+        let ws = base.join("ws");
+        let ws_skill = ws.join(".agents/skills/ask-matt");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&ws_skill).unwrap();
+        fs::create_dir_all(ws.join(".claude/skills")).unwrap();
+        let claude_link = ws.join(".claude/skills/ask-matt");
+        symlink("../../.agents/skills/ask-matt", &claude_link).unwrap();
+
+        let ext = home.join(".claude/plugins/marketplaces/cursor-plugins/pstack/skills/poteto-mode");
+        fs::create_dir_all(&ext).unwrap();
+        let pstack_link = ws.join(".agents/skills/poteto-mode");
+        symlink(&ext, &pstack_link).unwrap();
+
+        let collected = collect_symlinks_for_scope(&ws_skill, &home, Some(&ws)).unwrap();
+        assert_eq!(collected.links.len(), 1);
+        assert!(collected.links[0].path.ends_with(".claude/skills/ask-matt"));
+        assert!(validate_symlink_path_in_scope(&claude_link, &home, Some(&ws)).is_ok());
+
+        let linked_pstack = collect_symlinks_for_scope(&pstack_link, &home, Some(&ws)).unwrap();
+        assert_eq!(linked_pstack.links.len(), 1);
+        assert!(linked_pstack.links[0].path.ends_with(".agents/skills/poteto-mode"));
+        assert!(validate_symlink_path_in_scope(&pstack_link, &home, Some(&ws)).is_ok());
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
