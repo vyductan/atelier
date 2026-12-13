@@ -114,3 +114,43 @@ def test_testing_skips_containers_and_bot_test_or_triage_markers() -> None:
 def test_main_missing_config_returns_2(tmp_path: Path) -> None:
     assert P.main(["dev"], config_path=tmp_path / "missing.json") == 2
     assert P.main(["invalid"], config_path=tmp_path / "missing.json") == 2
+
+
+def test_all_mode_detects_any_of_triage_dev_or_testing() -> None:
+    dep1 = "11111111-1111-4111-8111-111111111111"
+    assert "all" in P.MODES
+
+    c_empty, _ = fake_caller(
+        triage=[{"id": "c1", "type_code": "feature", "markers": []}],
+        todo=[
+            {"id": "t1", "type_code": "feat", "markers": ["Triage: ready-for-human"]},
+            {"id": "t2", "type_code": "feat", "markers": ["Bot: Dev", f"Depends: {dep1}"]},
+        ],
+        testing=[
+            {"id": "x1", "type_code": "feat", "markers": ["Bot-test: cannot (2026-12-04)"]},
+            {"id": "x2", "type_code": "workspace", "markers": []},
+        ],
+        by_id={dep1: {"id": dep1, "status_code": "todo"}},
+    )
+    assert P.has_any_work(c_empty) is False
+
+    c_triage, _ = fake_caller(
+        triage=[{"id": "t0", "type_code": "bug", "markers": []}],
+        todo=[],
+        testing=[],
+    )
+    assert P.has_any_work(c_triage) is True
+
+    c_dev, _ = fake_caller(
+        triage=[],
+        todo=[{"id": "d1", "type_code": "feat", "markers": ["Bot: Dev"]}],
+        testing=[],
+    )
+    assert P.has_any_work(c_dev) is True
+
+    c_testing, _ = fake_caller(
+        triage=[],
+        todo=[],
+        testing=[{"id": "s1", "type_code": "feat", "markers": []}],
+    )
+    assert P.has_any_work(c_testing) is True

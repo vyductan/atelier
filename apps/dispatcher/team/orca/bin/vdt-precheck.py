@@ -2,7 +2,7 @@
 """Orca automation precheck for vyductan-tasks CoS schedules.
 
 Usage:
-    /usr/bin/python3 .../team/orca/bin/vdt-precheck.py <triage|dev|testing>
+    /usr/bin/python3 .../team/orca/bin/vdt-precheck.py <triage|dev|testing|all>
 
 Exit codes:
     0  work is ready (run CoS)
@@ -175,17 +175,22 @@ def has_testing_work(call: Callable[[str, dict], dict]) -> bool:
     return False
 
 
+def has_any_work(call: Callable[[str, dict], dict]) -> bool:
+    return has_triage_work(call) or has_dev_work(call) or has_testing_work(call)
+
+
 MODES: dict[str, Callable[[Callable[[str, dict], dict]], bool]] = {
     "triage": has_triage_work,
     "dev": has_dev_work,
     "testing": has_testing_work,
+    "all": has_any_work,
 }
 
 
 def main(argv: list[str] | None = None, config_path: Path = MCP_CONFIG) -> int:
     args = sys.argv[1:] if argv is None else argv
     if len(args) != 1 or args[0] not in MODES:
-        print("usage: vdt-precheck.py <triage|dev|testing>", file=sys.stderr)
+        print("usage: vdt-precheck.py <triage|dev|testing|all>", file=sys.stderr)
         return 2
     try:
         url, headers = load_mcp_server(config_path)
