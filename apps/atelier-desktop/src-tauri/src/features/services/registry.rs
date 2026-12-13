@@ -15,6 +15,20 @@ pub enum ServiceKind {
     Remote,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceVersionSpec {
+    #[serde(default)]
+    pub npm: Option<String>,
+    #[serde(default)]
+    pub dir: Option<String>,
+    #[serde(default)]
+    pub github: Option<String>,
+    #[serde(default)]
+    pub cmd: Option<String>,
+    #[serde(default)]
+    pub tag: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServiceDef {
     pub id: String,
@@ -43,6 +57,8 @@ pub struct ServiceDef {
     /// Overrides the icon the UI infers from `kind`/`cmd` (e.g. `database`).
     #[serde(default)]
     pub icon: Option<String>,
+    #[serde(default)]
+    pub version: Option<ServiceVersionSpec>,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
     #[serde(default)]
@@ -90,6 +106,8 @@ const SEED: &str = r#"# Atelier services registry.
 # kind: remote   -> only `health` is probed
 # icon (optional): database | container | book-open | cloud | cog | globe | terminal | server | bot,
 #   or a site whose favicon to use, e.g. https://stripe.com
+# version (optional): { npm: pkg, dir: path } or { cmd: "cli --version", npm: pkg | github: owner/repo }
+#   to show the installed version and check for newer releases.
 # known: notes on ports no service claims, e.g.
 #   - match: { command: socat1, port: 8045 }   # also: label (launchd job)
 #     note: what it is
@@ -168,16 +186,39 @@ pub fn load_known() -> Result<Vec<KnownListener>, String> {
     load_file().map(|file| file.known)
 }
 
-fn load_file() -> Result<RegistryFile, String> {
-    let path = config_path();
-    if !path.exists() {
-        std::fs::create_dir_all(atelier_dir()).map_err(|e| e.to_string())?;
-        std::fs::write(&path, SEED).map_err(|e| e.to_string())?;
-    }
+fn is_valid_segment(s: &str) -> bool {
+    !s.is_empty()
+        && s != "."
+        && s != ".."
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
 
-    let contents = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    let file: RegistryFile = serde_yaml::from_str(&contents)
-        .map_err(|e| format!("{}: {}", path.display(), e))?;
+pub(crate) fn is_valid_npm_package(s: &str) -> bool {
+    if let Some(rest) = s.strip_prefix('@') {
+        let Some((scope, pkg)) = rest.split_once('/') else {
+            return false;
+        };
+        is_valid_segment(scope) && is_valid_segment(pkg)
+    } else {
+        is_valid_segment(s)
+    }
+}
+
+pub(crate) fn is_valid_github_repo(s: &str) -> bool {
+    let Some((owner, repo)) = s.split_once('/') else {
+        return false;
+    };
+    is_valid_segment(owner) && is_valid_segment(repo)
+}
+
+fn has_non_empty(value: &Option<String>) -> bool {
+    value.as_deref().is_some_and(|s| !s.trim().is_empty())
+}
+
+fn parse_registry(contents: &str, label: &str) -> Result<RegistryFile, String> {
+    let file: RegistryFile =
+        serde_yaml::from_str(contents).map_err(|e| format!("{}: {}", label, e))?;
 
     let mut seen = std::collections::HashSet::new();
     for def in &file.services {
@@ -196,9 +237,53 @@ fn load_file() -> Result<RegistryFile, String> {
             }
             _ => {}
         }
+        if let Some(spec) = &def.version {
+            if !has_non_empty(&spec.npm) && !has_non_empty(&spec.github) && !has_non_empty(&spec.cmd)
+            {
+                return Err(format!(
+                    "service `{}`: version needs `npm`, `github`, or `cmd`",
+                    def.id
+                ));
+            }
+            if let Some(npm) = &spec.npm {
+                if !is_valid_npm_package(npm) {
+                    return Err(format!(
+                        "service `{}`: invalid npm package `{}`",
+                        def.id, npm
+                    ));
+                }
+            }
+            if let Some(github) = &spec.github {
+                if !is_valid_github_repo(github) {
+                    return Err(format!(
+                        "service `{}`: invalid github repo `{}`",
+                        def.id, github
+                    ));
+                }
+            }
+            if let Some(tag) = &spec.tag {
+                if tag.trim().is_empty() {
+                    return Err(format!(
+                        "service `{}`: version `tag` cannot be empty",
+                        def.id
+                    ));
+                }
+            }
+        }
     }
 
     Ok(file)
+}
+
+fn load_file() -> Result<RegistryFile, String> {
+    let path = config_path();
+    if !path.exists() {
+        std::fs::create_dir_all(atelier_dir()).map_err(|e| e.to_string())?;
+        std::fs::write(&path, SEED).map_err(|e| e.to_string())?;
+    }
+
+    let contents = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    parse_registry(&contents, &path.display().to_string())
 }
 
 pub fn find(id: &str) -> Result<ServiceDef, String> {
@@ -206,4 +291,73 @@ pub fn find(id: &str) -> Result<ServiceDef, String> {
         .into_iter()
         .find(|def| def.id == id)
         .ok_or_else(|| format!("unknown service `{}`", id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_npm_and_cmd_github_version_specs() {
+        let yaml = r#"
+services:
+  - id: omb
+    kind: launchd
+    label: dev.omb
+    version:
+      npm: openmausbot
+      dir: ~/.atelier/openmausbot/bin
+  - id: scoped
+    kind: process
+    cmd: node srv.js
+    version:
+      npm: "@anthropic-ai/claude-agent-sdk"
+      tag: next
+  - id: stripe
+    kind: process
+    cmd: stripe listen
+    version:
+      cmd: stripe --version
+      github: stripe/stripe-cli
+"#;
+        let parsed = parse_registry(yaml, "test").unwrap();
+        assert_eq!(parsed.services.len(), 3);
+        assert_eq!(
+            parsed.services[0].version.as_ref().and_then(|v| v.npm.as_deref()),
+            Some("openmausbot")
+        );
+        assert_eq!(
+            parsed.services[1].version.as_ref().and_then(|v| v.tag.as_deref()),
+            Some("next")
+        );
+        assert_eq!(
+            parsed.services[2]
+                .version
+                .as_ref()
+                .and_then(|v| v.github.as_deref()),
+            Some("stripe/stripe-cli")
+        );
+    }
+
+    #[test]
+    fn rejects_empty_and_invalid_version_specs() {
+        let empty = "services:\n  - id: a\n    kind: process\n    cmd: run\n    version: {}\n";
+        let err = parse_registry(empty, "test").unwrap_err();
+        assert!(err.contains("needs `npm`, `github`, or `cmd`"), "{err}");
+
+        let bad_npm =
+            "services:\n  - id: a\n    kind: process\n    cmd: run\n    version:\n      npm: ../evil\n";
+        let err = parse_registry(bad_npm, "test").unwrap_err();
+        assert!(err.contains("invalid npm package"), "{err}");
+
+        let bad_gh =
+            "services:\n  - id: a\n    kind: process\n    cmd: run\n    version:\n      github: foo/bar/baz\n";
+        let err = parse_registry(bad_gh, "test").unwrap_err();
+        assert!(err.contains("invalid github repo"), "{err}");
+
+        let empty_tag =
+            "services:\n  - id: a\n    kind: process\n    cmd: run\n    version:\n      npm: supabase\n      tag: \"   \"\n";
+        let err = parse_registry(empty_tag, "test").unwrap_err();
+        assert!(err.contains("tag"), "{err}");
+    }
 }

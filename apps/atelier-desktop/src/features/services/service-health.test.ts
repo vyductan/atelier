@@ -39,6 +39,7 @@ function makeStatus({
     label: kind === "launchd" ? "dev.example.agent" : null,
     log: null,
     icon: null,
+    version: null,
     env: {},
     keep_alive: false,
   };
@@ -80,6 +81,7 @@ function makeStatus({
     favicon: null,
     atLogin: null,
     externalPid,
+    version: null,
   };
 }
 

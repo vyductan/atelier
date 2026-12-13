@@ -47,6 +47,7 @@ import { groupListeners } from "./listener-info";
 import { deriveServiceHealth } from "./service-health";
 import { resolveServiceIcon, SERVICE_ICONS } from "./service-icon";
 import { TRANSITION_LABEL, transitionStatus } from "./service-transition";
+import { countServiceUpdates, describeServiceVersion } from "./service-version";
 import { applyOrder, moveGroup, moveService, toOrder } from "./services-order";
 
 const SERVICES_QUERY_KEY = ["services"] as const;
@@ -245,6 +246,7 @@ function ServiceRow({
   const isStopped = health === "down" || health === "crashed";
   const pid =
     service.listener?.pid ?? service.launchd?.pid ?? service.externalPid;
+  const versionBadge = describeServiceVersion(service.version);
   const canControl = def.kind !== "remote";
   const isRunning = health !== "down" && health !== "crashed";
   // Opening a page that refuses connections only shows a browser error.
@@ -386,6 +388,39 @@ function ServiceRow({
               :{def.port}
             </span>
           )}
+          {versionBadge ? (
+            versionBadge.releaseUrl ? (
+              <button
+                type="button"
+                title={versionBadge.title}
+                aria-label={`${def.name ?? def.id} version ${versionBadge.text}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void open(versionBadge.releaseUrl!);
+                }}
+                onKeyDown={(event) => event.stopPropagation()}
+                onPointerDown={(event) => event.stopPropagation()}
+                className={`shrink-0 cursor-pointer rounded-md border px-1.5 py-px font-mono text-xs tabular-nums transition-colors ${
+                  versionBadge.tone === "update"
+                    ? "border-amber-500/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-400"
+                    : "border-border bg-muted/40 text-muted-foreground hover:bg-muted/70"
+                }`}
+              >
+                {versionBadge.text}
+              </button>
+            ) : (
+              <span
+                title={versionBadge.title}
+                className={`shrink-0 rounded-md border px-1.5 py-px font-mono text-xs tabular-nums ${
+                  versionBadge.tone === "update"
+                    ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+                    : "border-border bg-muted/40 text-muted-foreground"
+                }`}
+              >
+                {versionBadge.text}
+              </span>
+            )
+          ) : null}
           <span className="text-xs text-muted-foreground">{def.kind}</span>
           {service.atLogin === null ? null : (
             // Its own click target: toggling must not open the logs or start a drag.
@@ -645,6 +680,19 @@ export function ServicesPanel() {
     () => applyOrder(snapshot.data?.services ?? [], order.data),
     [snapshot.data, order.data],
   );
+  const updateCount = useMemo(
+    () => countServiceUpdates(snapshot.data?.services ?? []),
+    [snapshot.data],
+  );
+  const refreshVersions = useMutation({
+    mutationFn: async () => {
+      await servicesClient.refreshVersions();
+      await snapshot.refetch();
+    },
+    onError: (error) => {
+      addToast(`Could not check for updates: ${String(error)}`, "error");
+    },
+  });
   const sensors = useSortSensors();
 
   // The log pane is always there; it shows the chosen service, or the first
@@ -723,6 +771,11 @@ export function ServicesPanel() {
       <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto px-6 py-5">
         <header className="mb-4 flex items-center gap-2">
           <h2 className="text-sm font-semibold">Services</h2>
+          {updateCount > 0 ? (
+            <span className="shrink-0 rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-px text-xs font-medium text-amber-700 dark:text-amber-400">
+              {updateCount === 1 ? "1 update" : `${updateCount} updates`}
+            </span>
+          ) : null}
           <span className="truncate text-xs text-muted-foreground">
             {snapshot.data?.configPath}
           </span>
@@ -730,10 +783,11 @@ export function ServicesPanel() {
             <Button
               type="text"
               size="small"
-              loading={snapshot.isFetching}
+              loading={snapshot.isFetching || refreshVersions.isPending}
               icon={<RefreshCw className="size-3.5" />}
               aria-label="Refresh"
-              onClick={() => void snapshot.refetch()}
+              title="Refresh services and check for updates"
+              onClick={() => refreshVersions.mutate()}
             />
             <Button
               type="default"

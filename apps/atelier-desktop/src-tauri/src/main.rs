@@ -43,8 +43,9 @@ use features::skills::workspaces::{
 };
 use features::power::{get_night_sleep, get_routine_wake, get_wake_schedule, set_night_sleep, set_wake_schedule};
 use features::services::commands::{
-    get_services_order, list_services, open_services_config, read_service_log, restart_service,
-    save_services_order, set_service_at_login, start_service, stop_service,
+    get_services_order, list_services, open_services_config, read_service_log,
+    refresh_service_versions, restart_service, save_services_order, set_service_at_login,
+    start_service, stop_service,
 };
 use features::space_lens::{
     delete_paths, disk_usage, get_auto_clean_config, get_launch_agent_status, permissions,
@@ -147,6 +148,7 @@ fn main() {
             set_service_at_login,
             stop_service,
             restart_service,
+            refresh_service_versions,
             read_service_log,
             open_services_config,
             get_services_order,

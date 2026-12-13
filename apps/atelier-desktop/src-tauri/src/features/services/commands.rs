@@ -11,6 +11,7 @@ use super::launchd::{self, LaunchdState};
 use super::order;
 use super::registry::{self, KnownListener, ServiceDef, ServiceKind};
 use super::unmanaged;
+use super::version::{self, ServiceVersionInfo};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +30,8 @@ pub struct ServiceStatus {
     /// agent started it): the pid whose command line and working directory
     /// match `cmd`/`cwd`. Stop signals that process.
     pub external_pid: Option<u32>,
+    /// Installed and latest package versions, only present when `def.version` is set.
+    pub version: Option<ServiceVersionInfo>,
 }
 
 #[derive(Debug, Serialize)]
@@ -58,6 +61,12 @@ pub async fn list_services() -> Result<ServicesSnapshot, String> {
         Ok(defs) => (defs, None),
         Err(error) => (Vec::new(), Some(error)),
     };
+
+    let version_client = version::client();
+    let defs_for_versions = defs.clone();
+    let version_task = tokio::spawn(async move {
+        version::resolve_all(&version_client, &defs_for_versions, false).await
+    });
 
     let (listeners, local, external) = tokio::task::spawn_blocking({
         let defs = defs.clone();
@@ -130,6 +139,9 @@ pub async fn list_services() -> Result<ServicesSnapshot, String> {
             health_results[index] = Some(result);
         }
     }
+    let versions = version_task
+        .await
+        .unwrap_or_else(|_| vec![None; defs.len()]);
 
     let claimed: std::collections::HashSet<u16> = defs.iter().filter_map(|d| d.port).collect();
     let unregistered = listeners
@@ -143,18 +155,24 @@ pub async fn list_services() -> Result<ServicesSnapshot, String> {
         .zip(local)
         .zip(health_results)
         .zip(external)
-        .map(|(((def, (launchd, log_path, at_login)), health), external_pid)| ServiceStatus {
-            listener: def
-                .port
-                .and_then(|port| listeners.iter().find(|l| l.port == port).cloned()),
-            favicon: favicon::cached(&def),
-            def,
-            launchd,
-            health,
-            log_path,
-            at_login,
-            external_pid,
-        })
+        .zip(versions)
+        .map(
+            |((((def, (launchd, log_path, at_login)), health), external_pid), version)| {
+                ServiceStatus {
+                    listener: def
+                        .port
+                        .and_then(|port| listeners.iter().find(|l| l.port == port).cloned()),
+                    favicon: favicon::cached(&def),
+                    def,
+                    launchd,
+                    health,
+                    log_path,
+                    at_login,
+                    external_pid,
+                    version,
+                }
+            },
+        )
         .collect();
 
     Ok(ServicesSnapshot {
@@ -169,9 +187,13 @@ pub async fn list_services() -> Result<ServicesSnapshot, String> {
 
 #[tauri::command]
 pub async fn start_service(id: String) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || launchd::start(&registry::find(&id)?))
-        .await
-        .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || {
+        let res = launchd::start(&registry::find(&id)?);
+        version::invalidate_cmd_cache(Some(&id));
+        res
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -183,9 +205,13 @@ pub async fn set_service_at_login(id: String, enabled: bool) -> Result<(), Strin
 
 #[tauri::command]
 pub async fn stop_service(id: String) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || stop_any(&registry::find(&id)?))
-        .await
-        .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || {
+        let res = stop_any(&registry::find(&id)?);
+        version::invalidate_cmd_cache(Some(&id));
+        res
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Port held by a process that Atelier's launchd job does not own: a dev
@@ -242,10 +268,20 @@ pub async fn restart_service(id: String) -> Result<(), String> {
         let def = registry::find(&id)?;
         // For an unmanaged service this hands it over to Atelier.
         stop_any(&def)?;
-        launchd::start(&def)
+        let res = launchd::start(&def);
+        version::invalidate_cmd_cache(Some(&id));
+        res
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn refresh_service_versions() -> Result<(), String> {
+    let defs = registry::load()?;
+    let client = version::client();
+    version::refresh_all(&client, &defs).await;
+    Ok(())
 }
 
 const LOG_TAIL_BYTES: u64 = 64 * 1024;

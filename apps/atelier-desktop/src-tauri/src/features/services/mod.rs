@@ -8,3 +8,4 @@ mod launchd;
 mod order;
 mod registry;
 mod unmanaged;
+pub(crate) mod version;

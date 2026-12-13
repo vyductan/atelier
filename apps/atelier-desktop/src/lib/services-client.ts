@@ -7,6 +7,23 @@ import type { ServicesOrder } from "../features/services/services-order";
 
 export type ServiceKind = "process" | "launchd" | "remote";
 
+export interface ServiceVersionSpec {
+  npm?: string | null;
+  dir?: string | null;
+  github?: string | null;
+  cmd?: string | null;
+  tag?: string | null;
+}
+
+export interface ServiceVersionInfo {
+  current: string | null;
+  latest: string | null;
+  updateAvailable: boolean;
+  package: string | null;
+  releaseUrl: string | null;
+  checkedAtMs: number | null;
+}
+
 export interface ServiceDef {
   id: string;
   kind: ServiceKind;
@@ -21,6 +38,7 @@ export interface ServiceDef {
   label: string | null;
   log: string | null;
   icon: string | null;
+  version: ServiceVersionSpec | null;
   env: Record<string, string>;
   keep_alive: boolean;
 }
@@ -82,6 +100,8 @@ export interface ServiceStatus {
    * and working directory match `cmd`/`cwd`. Stop signals that process.
    */
   externalPid: number | null;
+  /** Installed and latest package versions when `def.version` is set. */
+  version: ServiceVersionInfo | null;
 }
 
 export interface ServicesSnapshot {
@@ -99,6 +119,7 @@ export const servicesClient = {
   setAtLogin: (id: string, enabled: boolean) =>
     invoke<void>("set_service_at_login", { id, enabled }),
   restart: (id: string) => invoke<void>("restart_service", { id }),
+  refreshVersions: () => invoke<void>("refresh_service_versions"),
   readLog: (id: string, lines?: number) =>
     invoke<string>("read_service_log", { id, lines }),
   openConfig: () => invoke<void>("open_services_config"),

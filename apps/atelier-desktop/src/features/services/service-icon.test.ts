@@ -26,6 +26,7 @@ function makeDef({
     label: null,
     log: null,
     icon,
+    version: null,
     env: {},
     keep_alive: false,
   };
@@ -34,13 +35,15 @@ function makeDef({
 describe("inferServiceIcon", () => {
   describe("explicit icon", () => {
     it("uses a known icon from services.yaml", () => {
-      expect(inferServiceIcon(makeDef({ cmd: "pnpm dev", icon: "server" }))).toBe(
-        "server",
-      );
+      expect(
+        inferServiceIcon(makeDef({ cmd: "pnpm dev", icon: "server" })),
+      ).toBe("server");
     });
 
     it("is case- and whitespace-insensitive", () => {
-      expect(inferServiceIcon(makeDef({ icon: " Database " }))).toBe("database");
+      expect(inferServiceIcon(makeDef({ icon: " Database " }))).toBe(
+        "database",
+      );
     });
 
     it("falls back to inference for an unknown icon", () => {
@@ -50,7 +53,9 @@ describe("inferServiceIcon", () => {
     });
 
     it("ignores prototype keys", () => {
-      expect(inferServiceIcon(makeDef({ icon: "constructor" }))).toBe("terminal");
+      expect(inferServiceIcon(makeDef({ icon: "constructor" }))).toBe(
+        "terminal",
+      );
     });
   });
 
@@ -83,9 +88,9 @@ describe("inferServiceIcon", () => {
 
     it("prefers the specific tool over the generic dev-server rule", () => {
       // `pnpm dev` alone is a web app, but here the script starts Supabase.
-      expect(inferServiceIcon(makeDef({ cmd: "pnpm dev && supabase start" }))).toBe(
-        "database",
-      );
+      expect(
+        inferServiceIcon(makeDef({ cmd: "pnpm dev && supabase start" })),
+      ).toBe("database");
     });
 
     it("does not match tool names inside other words", () => {
@@ -139,9 +144,9 @@ describe("resolveServiceIcon", () => {
   });
 
   it("falls back to the inferred icon without a favicon", () => {
-    expect(resolveServiceIcon(makeDef({ cmd: "supabase start" }), null)).toEqual(
-      { type: "icon", name: "database" },
-    );
+    expect(
+      resolveServiceIcon(makeDef({ cmd: "supabase start" }), null),
+    ).toEqual({ type: "icon", name: "database" });
   });
 
   it("refuses favicons that are not image data URLs", () => {
