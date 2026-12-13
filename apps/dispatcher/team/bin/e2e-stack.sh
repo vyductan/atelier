@@ -1,33 +1,29 @@
 #!/bin/zsh -f
 # Brings up the e2e stack the Tester bot tests against, OUTSIDE its sandbox:
 #
-#     /bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh        # up
-#     /bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh down   # stop
+#     /bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh                            # up on origin/main
+#     /bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh branch agent/<8> <sha40> # up on pre-merge branch (must pass Review + gate allowlist)
+#     /bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh down                       # stop
 #
-# Tester's `excludedCommands` lists exactly these two commands. Probed 2026-11-23: inside Claude
-# Code's macOS sandbox `next dev` cannot start (Turbopack's FSEvents) and Chrome cannot start
-# (Mach bootstrap denied), so both run here, and only TRUSTED code runs here:
-#   - the app: a worktree pinned to origin/main (what review passed and Vercel deployed);
-#   - the browser: one Chromium launched here with fixed options, confined by sandbox-exec.
-# The Tester's own scenarios (untrusted: a bot wrote them) run in its sandbox and reach these
-# two over localhost (:3100 app, :3111 browser, which is itself confined by sandbox-exec). Nothing from the Tester's worktree runs here
-# except `pnpm install --frozen-lockfile`, and only when its lockfile and manifests equal
-# origin/main's.
-#
-# The database is the local e2e Supabase (apps/e2e/supabase), reset to seed.sql on every "up".
-# `pnpm dev` on :3000 uses that same stack, so "up" also wipes what was entered there.
+# Tester's `excludedCommands` lists exactly these forms. Inside Claude Code's macOS sandbox
+# `next dev` cannot start (Turbopack's FSEvents) and Chrome cannot start (Mach bootstrap denied),
+# so both run here. Only TRUSTED or Review-passed allowlisted code runs here:
+#   - origin/main mode: pinned to origin/main (post-deploy testing).
+#   - branch mode: validates Review `pass` verdict + `vdt_gate.py` allowlist/regular-file checks
+#     + identical `pnpm-lock.yaml` BEFORE checking out the commit or running `pnpm install`.
+# The Tester's own scenarios run in its sandbox and reach :3100 app and :3111 sandboxed Chromium.
 emulate -L zsh
 setopt pipe_fail
 umask 077  # logs, pid files, the browser's config and the generated Playwright config: owner only
-export PATH=/Users/vyductan/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+export PATH=/Users/vyductan/.kiri/bin:/Users/vyductan/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 REPO=/Users/vyductan/Developer/vyductan/apps/vyductan.dev
 SRV=/Users/vyductan/Developer/vyductan-e2e
 TST=/Users/vyductan/Developer/vyductan-tester
-# Script state lives outside everything the Tester can write (its cwd is ~/.vyductan-team/tester).
 RUN=/Users/vyductan/.vyductan-team/e2e-stack
+GATE_PY=${0:A:h}/vdt_gate.py
 mkdir -p $RUN
 [[ -d $RUN && ! -L $RUN && -O $RUN ]] || { print -u2 "$RUN không phải thư mục thật của chủ"; exit 1 }
-chmod -R go-rwx $RUN  # files from before umask 077 keep their old mode otherwise
+chmod -R go-rwx $RUN
 
 stop() {
   local f p
@@ -47,28 +43,45 @@ stop() {
   return 0
 }
 
+TARGET_BRANCH=""
+TARGET_SHA=""
 case "$#:${1:-}" in
   0:) ;;
   1:down) stop; print "e2e stack: stopped"; exit 0 ;;
-  *) print -u2 "dùng: e2e-stack.sh [down]"; exit 2 ;;
+  3:branch)
+    TARGET_BRANCH=${2:-}
+    TARGET_SHA=${3:-}
+    [[ $TARGET_BRANCH =~ '^agent/[0-9a-f]{8}$' && $TARGET_SHA =~ '^[0-9a-f]{40}$' ]] || {
+      print -u2 "dùng: e2e-stack.sh [down | branch agent/<8 hex> <40-char sha>]"; exit 2
+    }
+    ;;
+  *) print -u2 "dùng: e2e-stack.sh [down | branch agent/<8 hex> <40-char sha>]"; exit 2 ;;
 esac
 
 git -C $REPO fetch -q origin main || { print -u2 "git fetch hỏng"; exit 1 }
 MAIN=$(git -C $REPO rev-parse origin/main)
+TARGET=$MAIN
+LABEL="origin/main ${MAIN:0:9}"
+
+if [[ -n $TARGET_SHA ]]; then
+  /usr/bin/python3 "$GATE_PY" --validate-e2e "$TARGET_BRANCH" "$TARGET_SHA" || exit 2
+  [[ "$(git -C $REPO rev-parse "${TARGET_SHA}:pnpm-lock.yaml")" == "$(git -C $REPO rev-parse "${MAIN}:pnpm-lock.yaml")" ]] || {
+    print -u2 "lockfile trên nhánh khác origin/main — dừng"; exit 2
+  }
+  TARGET=$TARGET_SHA
+  LABEL="branch $TARGET_BRANCH ${TARGET_SHA:0:9}"
+fi
+
 for W in $SRV $TST; do
-  [[ -d $W ]] || git -C $REPO worktree add -q --detach $W $MAIN || exit 1
-  # Tracked files back to origin/main; untracked files (the Tester's scenarios) stay.
-  git -C $W checkout -q --detach -f $MAIN && git -C $W reset -q --hard $MAIN || exit 1
+  [[ -d $W ]] || git -C $REPO worktree add -q --detach $W $TARGET || exit 1
+  # Tracked files back to target commit; untracked files (Tester's scenarios under _bot/) stay.
+  git -C $W checkout -q --detach -f $TARGET && git -C $W reset -q --hard $TARGET || exit 1
 done
 git -C $SRV clean -fdq -e node_modules -e .next-e2e -e .turbo
 
-# The Tester's Playwright config and fixtures go in scenarios/_botfix, which its sandbox cannot
-# write (it writes only scenarios/_bot): this script runs outside the sandbox and must never write
-# into a folder the bot controls (a symlink there would redirect the write anywhere).
+# Tester's Playwright config and fixtures go in scenarios/_botfix, which its sandbox cannot write.
 BOT=$TST/apps/e2e/scenarios/_bot
 FIX=$TST/apps/e2e/scenarios/_botfix
-# A fresh random ws path each run: only the generated config knows it, so no other local process
-# can guess the browser's address (it is never printed).
 WSPATH=$(uuidgen | tr A-Z a-z)
 [[ -L $BOT || -L $FIX ]] && { print -u2 "_bot/_botfix là symlink — dừng"; exit 1 }
 [[ -d $BOT ]] || mkdir $BOT
@@ -86,7 +99,7 @@ export async function query<T extends object>(_text: string, _params: unknown[] 
 TS
 cat > $FIX/playwright.config.ts <<TS
 // Written by atelier team/bin/e2e-stack.sh for the Tester bot (rewritten on every "up").
-// The repo's config, but tests come from ../_bot, the app (:3100) and the browser (ws :3111/e2e)
+// The repo's config, but tests come from ../_bot, the app (:3100) and the browser (ws :3111)
 // run outside the bot's sandbox, the DB was reset by the script, and results go to ../_bot/.results.
 import base from "../../playwright.config";
 
@@ -106,7 +119,7 @@ export default {
 };
 TS
 
-# Dependencies: only origin/main's lockfile is ever installed (checked above by the reset).
+# Dependencies: lockfile matches origin/main's (verified above in branch mode too).
 for W in $SRV $TST; do
   stamp=$W/node_modules/.e2e-lock-$(git -C $W rev-parse HEAD:pnpm-lock.yaml)
   if [[ ! -e $stamp ]]; then
@@ -116,21 +129,17 @@ for W in $SRV $TST; do
 done
 
 stop
-# The e2e Supabase runs in Docker (OrbStack), which does not come back by itself after a reboot:
-# 24/11 15:00 the Tester routine found it off (panic reboot at 14:10) and tried nothing. Start it.
 if ! docker info >/dev/null 2>&1; then
-  orbctl start >> $RUN/db.log 2>&1
+  if command -v kiri >/dev/null 2>&1; then
+    kiri start >> $RUN/db.log 2>&1
+  elif command -v orbctl >/dev/null 2>&1; then
+    orbctl start >> $RUN/db.log 2>&1
+  fi
   for i in {1..45}; do docker info >/dev/null 2>&1 && break; sleep 2; done
-  docker info >/dev/null 2>&1 || { print -u2 "Docker (OrbStack) không lên sau 90s (xem $RUN/db.log)"; exit 1 }
+  docker info >/dev/null 2>&1 || { print -u2 "Docker (Kiri/OrbStack) không lên sau 90s (xem $RUN/db.log)"; exit 1 }
 fi
 (cd $SRV/apps/e2e && { pnpm -s db:start >> $RUN/db.log 2>&1; pnpm -s db:reset >> $RUN/db.log 2>&1 }) || { print -u2 "reset DB e2e hỏng (xem $RUN/db.log)"; exit 1 }
 
-# Same values as apps/e2e/env.ts `serverEnv` (local-only keys of the e2e Supabase, no secrets).
-# CI=1 skips env validation: this worktree has no .env, so no production key ever loads. Modules
-# that build a client at import time still need SOMETHING: a dummy RESEND_API_KEY (found by the
-# Tester 2026-11-23: without it every tRPC route 500s; the dummy can never send real email).
-# Keys of the local e2e Supabase, read from its CLI: they are the public defaults every local
-# stack ships with, but are never written here (GitHub push protection flags them as secrets).
 KEYS=$(cd $SRV/apps/e2e && pnpm -s exec supabase status -o env --workdir . 2>/dev/null)
 key() { print -r -- "$KEYS" | sed -n "s/^$1=\"\(.*\)\"\$/\1/p" }
 PUB=$(key PUBLISHABLE_KEY) SVC=$(key SECRET_KEY) JWT=$(key JWT_SECRET)
@@ -144,11 +153,7 @@ SECRET=e2e-auth-secret-not-used-anywhere-else-0000
   AUTH_SECRET=$SECRET BETTER_AUTH_SECRET=$SECRET AUTH_COOKIE_PREFIX=better-auth \
   RESEND_API_KEY=re_e2e_not_a_real_key \
   nohup pnpm dev > $RUN/app.log 2>&1 & print $! > $RUN/app.pid)
-# The browser: ONE Chromium this script launches with fixed options (`launchServer`), so a client
-# can only connect to it, never launch another program or pass its own options (`run-server`
-# would let the bot's test code choose the executable and args, outside its sandbox). It runs
-# under sandbox-exec: no reads or writes in the home folder but its own files, and network only
-# to the e2e app; --host-resolver-rules makes every other host unresolvable too.
+
 PWCORE=($SRV/node_modules/.pnpm/playwright-core@*/node_modules/playwright-core/index.mjs(N))
 [[ ${#PWCORE} -eq 1 ]] || { print -u2 "không tìm được đúng một playwright-core trong $SRV"; exit 1 }
 cat > $RUN/browser.sb <<SB
@@ -169,14 +174,14 @@ const server = await chromium.launchServer({
   host: "127.0.0.1", port: 3111, wsPath: process.env.WSPATH, headless: true,
   args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"],
 });
-console.log("Listening"); // never the endpoint: its random path is the only thing guarding the browser
+console.log("Listening");
 JS
 rm -rf -- $RUN/browser-home && mkdir -p $RUN/browser-home/tmp
 (HOME=$RUN/browser-home TMPDIR=$RUN/browser-home/tmp WSPATH=$WSPATH PLAYWRIGHT_BROWSERS_PATH=/Users/vyductan/Library/Caches/ms-playwright PW_CORE=${PWCORE[1]} nohup sandbox-exec -f $RUN/browser.sb ${$(command -v node):A} $RUN/browser-server.mjs > $RUN/browser.log 2>&1 & print $! > $RUN/browser.pid)
 
 for i in {1..90}; do
   code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/sign-in)
-  [[ $code == 200 ]] && grep -q Listening $RUN/browser.log && { print "e2e stack: ready (app :3100, browser on :3111, DB reset, origin/main ${MAIN:0:9}); config: scenarios/_botfix/playwright.config.ts"; exit 0 }
+  [[ $code == 200 ]] && grep -q Listening $RUN/browser.log && { print "e2e stack: ready (app :3100, browser on :3111, DB reset, $LABEL); config: scenarios/_botfix/playwright.config.ts"; exit 0 }
   sleep 2
 done
 print -u2 "e2e stack: chưa lên sau 180s (xem $RUN/app.log, $RUN/browser.log)"

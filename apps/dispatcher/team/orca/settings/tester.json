@@ -12,14 +12,12 @@
     "learning-output-style@claude-plugins-official": false,
     "plugin-dev@claude-plugins-official": false,
     "pr-review-toolkit@claude-plugins-official": false,
-    "pstack@cursor-plugins": false,
     "pyright-lsp@claude-plugins-official": false,
     "rust-analyzer-lsp@claude-plugins-official": false,
     "security-guidance@claude-plugins-official": false,
     "skill-creator@claude-plugins-official": false,
     "swift-lsp@claude-plugins-official": false,
     "typescript-lsp@claude-plugins-official": false,
-    "understand-anything@understand-anything": false,
     "vercel@claude-plugins-official": false,
     "vyductan-tasks@vyductan-plugins": false,
     "supabase@claude-plugins-official": false
@@ -103,6 +101,8 @@
       "Edit(~/.vyductan-team/gate/**)",
       "Edit(~/.vyductan-team/verdicts)",
       "Edit(~/.vyductan-team/verdicts/**)",
+      "Edit(~/.vyductan-team/countersign)",
+      "Edit(~/.vyductan-team/countersign/**)",
       "mcp__codegraph",
       "mcp__supabase-eval",
       "Read(~/Library/Application Support/orca/orca-runtime.json)"
@@ -115,7 +115,9 @@
     "autoAllowBashIfSandboxed": true,
     "excludedCommands": [
       "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh",
+      "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh branch *",
       "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh down",
+      "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/tester-verdict.sh *",
       "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/orca/bin/orca-reply.sh tester *"
     ],
     "filesystem": {
@@ -141,12 +143,14 @@
         "~/.config/git",
         "~/Developer/vyductan-tester",
         "~/Developer/vyductan/apps/vyductan.dev/.git",
-        "~/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh"
+        "~/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh",
+        "~/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/tester-verdict.sh"
       ],
       "denyWrite": [
         "~/.vyductan-team/tester/.claude",
         "~/.vyductan-team/gate",
         "~/.vyductan-team/verdicts",
+        "~/.vyductan-team/countersign",
         "~/Developer/vyductan-tester/apps/e2e/scenarios/_botfix",
         "~/.vyductan-team/e2e-stack"
       ]

@@ -93,14 +93,16 @@
       "Bash(*--ou*)",
       "Bash(*--ext*)",
       "Bash(*--tex*)",
-      "Edit(~/Developer/vyductan-agent/.git)"
+      "Edit(~/Developer/vyductan-agent/.git)",
+      "Edit(~/.vyductan-team/countersign)",
+      "Edit(~/.vyductan-team/countersign/**)"
     ]
   },
   "sandbox": {
     "enabled": true,
     "failIfUnavailable": true,
     "allowUnsandboxedCommands": false,
-    "autoAllowBashIfSandboxed": false,
+    "autoAllowBashIfSandboxed": true,
     "excludedCommands": [
       "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/fresh-worktree.sh"
     ],
@@ -126,7 +128,8 @@
         "~/.config/git"
       ],
       "denyWrite": [
-        "~/Developer/vyductan-agent/.claude"
+        "~/Developer/vyductan-agent/.claude",
+        "~/.vyductan-team/countersign"
       ]
     },
     "network": {

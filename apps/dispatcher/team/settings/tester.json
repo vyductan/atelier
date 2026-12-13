@@ -82,7 +82,9 @@
       "Edit(~/.vyductan-team/gate)",
       "Edit(~/.vyductan-team/gate/**)",
       "Edit(~/.vyductan-team/verdicts)",
-      "Edit(~/.vyductan-team/verdicts/**)"
+      "Edit(~/.vyductan-team/verdicts/**)",
+      "Edit(~/.vyductan-team/countersign)",
+      "Edit(~/.vyductan-team/countersign/**)"
     ]
   },
   "sandbox": {
@@ -92,7 +94,9 @@
     "autoAllowBashIfSandboxed": true,
     "excludedCommands": [
       "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh",
-      "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh down"
+      "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh branch *",
+      "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh down",
+      "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/tester-verdict.sh *"
     ],
     "filesystem": {
       "allowWrite": [
@@ -116,12 +120,14 @@
         "~/.config/git",
         "~/Developer/vyductan-tester",
         "~/Developer/vyductan/apps/vyductan.dev/.git",
-        "~/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh"
+        "~/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh",
+        "~/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/tester-verdict.sh"
       ],
       "denyWrite": [
         "~/.vyductan-team/tester/.claude",
         "~/.vyductan-team/gate",
         "~/.vyductan-team/verdicts",
+        "~/.vyductan-team/countersign",
         "~/Developer/vyductan-tester/apps/e2e/scenarios/_botfix",
         "~/.vyductan-team/e2e-stack"
       ]

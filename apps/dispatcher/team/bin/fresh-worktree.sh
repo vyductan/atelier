@@ -6,12 +6,11 @@
 #
 # as its one command outside the sandbox (excludedCommands in team/settings/dev.json): the
 # fetch needs the main repo's git data, which the sandbox does not let Dev write. No
-# arguments, so nothing Dev passes reaches this unsandboxed shell. Does what the bridge's
-# gitWorkspace.prepare did, in the same order:
-#   1. Dev's installed settings must equal the reviewed template (a bot with Bash could
-#      rewrite its own limits; a mismatch stops here instead of handing it work);
+# arguments, so nothing Dev passes reaches this unsandboxed shell.
+#   1. Dev's installed settings (both worktree and Orca bot copy) must equal the reviewed templates;
 #   2. the worktree must be clean;
-#   3. fetch origin main and detach at it. Dev then creates agent/<task id> itself.
+#   3. fetch origin main, detach at it, ensure `.audit/` is excluded, and ensure `node_modules`
+#      matches origin/main's trusted lockfile so Dev can run CI-parity checks without network.
 # A rework stays on its branch and never runs this.
 #
 # Unsandboxed git must not FIND its repo through files Dev can write: `$WT/.git` and the
@@ -40,6 +39,9 @@ unset GIT_SSH GIT_SSH_COMMAND GIT_SSH_VARIANT GIT_EXEC_PATH GIT_ASKPASS SSH_ASKP
 WT=/Users/vyductan/Developer/vyductan-agent
 ADMIN=/Users/vyductan/Developer/vyductan/apps/vyductan.dev/.git/worktrees/vyductan-agent
 TEMPLATE=${0:A:h:h}/settings/dev.json
+ORCA_TEMPLATE=${0:A:h:h}/orca/settings/dev.json
+ORCA_INSTALLED=/Users/vyductan/.orca/bots/dev/.claude/settings.json
+DEV_RUN=/Users/vyductan/.vyductan-team/dev
 
 stop() { echo "STOP: $1"; exit "${2:-6}"; }
 [[ -f "$WT/.git" && ! -L "$WT/.git" && "$(<"$WT/.git")" == "gitdir: $ADMIN" ]] ||
@@ -67,12 +69,19 @@ git() {
 [[ "$(/usr/bin/git --git-dir="$GIT_COMMON_DIR" config --get extensions.worktreeConfig)" != true ]] ||
   stop "the main repo enables per-worktree config; the owner must check it."
 if ! /usr/bin/cmp -s "$TEMPLATE" "$WT/.claude/settings.json"; then
-  echo "STOP: Dev's installed settings differ from team/settings/dev.json; the owner must run install-settings.sh."
+  echo "STOP: Dev's installed settings differ from team/settings/dev.json; run install-settings.sh or install-orca.py."
   exit 2
 fi
+if [[ -f /Users/vyductan/.orca/bots/dev/bot.json ]]; then
+  if [[ ! -f "$ORCA_INSTALLED" ]] || ! /usr/bin/cmp -s "$ORCA_TEMPLATE" "$ORCA_INSTALLED"; then
+    echo "STOP: Orca Dev settings differ from team/orca/settings/dev.json; run install-orca.py."
+    exit 2
+  fi
+fi
+
 # `next dev` (16.x) rewrites its managed blocks in AGENTS.md whenever their text is not the
 # installed version's, in every worktree it runs in (2026-11-24/25: three tasks blocked on
-# a `#` → `##` it made). A modified AGENTS.md that differs from HEAD only inside those
+# a `#` -> `##` it made). A modified AGENTS.md that differs from HEAD only inside those
 # blocks is next's, not Dev's: put the committed text back. Anything else still stops.
 strip_next_blocks() {
   /usr/bin/awk '/<!-- BEGIN:nextjs-agent-/{s=1} !s{print} /<!-- END:nextjs-agent-/{s=0}'
@@ -88,6 +97,30 @@ if [[ -n "$(git status --porcelain)" ]]; then
   echo "STOP: the worktree has uncommitted changes; report them, do not discard them."
   exit 3
 fi
+
+# Ensure `.audit/` decision logs stay untracked regardless of older commits.
+/bin/mkdir -p "$GIT_COMMON_DIR/info"
+/usr/bin/grep -qxF '.audit/' "$GIT_COMMON_DIR/info/exclude" 2>/dev/null || print '.audit/' >> "$GIT_COMMON_DIR/info/exclude"
+
 git fetch -q origin main || { echo "STOP: git fetch origin main failed."; exit 4; }
 git switch -q --detach origin/main || { echo "STOP: could not switch to origin/main."; exit 5; }
+
+# Dependencies: install ONLY from trusted origin/main's lockfile so Dev can run CI-parity checks offline.
+LOCK_SHA=$(git rev-parse HEAD:pnpm-lock.yaml)
+STAMP="$WT/node_modules/.dev-lock-$LOCK_SHA"
+if [[ ! -e "$STAMP" ]]; then
+  /bin/mkdir -p "$DEV_RUN"
+  if ! (
+    unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_CONFIG_NOSYSTEM
+    cd "$WT" && PATH=/Users/vyductan/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin \
+      CI=1 pnpm install --frozen-lockfile --prefer-offline > "$DEV_RUN/install.log" 2>&1
+  ); then
+    echo "STOP: pnpm install --frozen-lockfile failed; see ~/.vyductan-team/dev/install.log."
+    exit 7
+  fi
+  typeset -a old_stamps=($WT/node_modules/.dev-lock-*(N))
+  (( $#old_stamps )) && /bin/rm -f -- "${old_stamps[@]}"
+  : > "$STAMP"
+fi
+
 echo "ready: detached at $(git rev-parse --short HEAD) (origin/main). Now: git switch -c agent/<first 8 chars of the task id>"

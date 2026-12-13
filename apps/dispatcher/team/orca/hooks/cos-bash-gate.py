@@ -1,23 +1,9 @@
 #!/usr/bin/env python3
-"""PreToolUse hook for CoS on Orca: its Bash runs only `orca orchestration` mail.
+"""PreToolUse hook for CoS on Orca: its Bash runs only allowed `orca orchestration`,
+`vdt-gate.sh`, or `vdt-countersign.sh` commands.
 
-On OpenMausBot CoS had no shell at all (settings deny `Bash`) and handed work out with the
-`coordinate_bots` tool. On Orca the hand-off is a shell command, so the deny becomes this
-allowlist. Under Orca's full-access mode every Bash call not refused here would run.
-
-It is a fixed grammar, not a filter: the command must be exactly one of these forms, with
-no quote, escape or shell character anywhere the shell would read it (a security review
-2026-12-01 showed that letting quotes through lets a "body" close a quote opened on the
-command line, so the heredoc is never a heredoc and its lines run as commands):
-
-  orca orchestration check [--wait] [--timeout-ms <digits>]
-  orca orchestration inbox
-  orca orchestration send --to bot:<Dev|Review|Tester> --type <handoff|question> --chat new --subject "<words>" --body-file - <<'BRIEF'
-  <any lines but BRIEF>
-  BRIEF
-
-The subject's words are letters, digits, spaces and . _ : - only. With the delimiter quoted,
-the body is literal text to the shell. Exit 2 with the reason on stderr refuses the call.
+Fixed grammar, not a blocklist: every command must match one exact pattern with no
+unexpected quotes, escapes, chaining, or path overrides. Exit 2 with reason on stderr refuses.
 """
 from __future__ import annotations
 
@@ -26,18 +12,29 @@ import re
 import sys
 
 ONE_LINE = re.compile(r"^orca orchestration (?:inbox|check(?: --wait)?(?: --timeout-ms [0-9]{1,7})?)$")
+GATE_CMD = re.compile(
+    r"^/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-gate\.sh$"
+)
+COUNTERSIGN_CMD = re.compile(
+    r"^/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-countersign\.sh "
+    r'agent/[0-9a-f]{8} [0-9a-f]{40} "[A-Za-z0-9 ._:/-]{5,160}"$'
+)
 OPENER = re.compile(
     r"^orca orchestration send --to bot:(?:Dev|Review|Tester) --type (?:handoff|question) --chat new"
     r' --subject "[A-Za-z0-9 ._:-]{1,80}" --body-file - <<' r"'BRIEF'$"
 )
-FORMS = ("CoS's shell runs only `orca orchestration check [--wait] [--timeout-ms N]`, `orca orchestration inbox`, "
-         "or exactly: orca orchestration send --to bot:<Dev|Review|Tester> --type <handoff|question> --chat new "
-         "--subject \"<letters, digits, spaces, . _ : ->\" --body-file - <<'BRIEF' … BRIEF")
+FORMS = (
+    "CoS's shell runs only: `orca orchestration check [--wait] [--timeout-ms N]`, `orca orchestration inbox`, "
+    "`/bin/zsh -f .../team/bin/vdt-gate.sh`, "
+    '`/bin/zsh -f .../team/bin/vdt-countersign.sh agent/<8 hex> <sha40> "<reason>"`, '
+    "or `orca orchestration send --to bot:<Dev|Review|Tester> --type <handoff|question> --chat new "
+    '--subject "<words>" --body-file - <<\'BRIEF\' ... BRIEF`'
+)
 
 
 def verdict(command: str) -> str | None:
     """None when allowed, else the reason it is refused."""
-    if ONE_LINE.match(command):
+    if ONE_LINE.match(command) or GATE_CMD.match(command) or COUNTERSIGN_CMD.match(command):
         return None
     lines = command.split("\n")
     if not OPENER.match(lines[0]):

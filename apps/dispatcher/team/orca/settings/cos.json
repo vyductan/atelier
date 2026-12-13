@@ -7,7 +7,9 @@
       "mcp__vyductan-tasks__list_task_types",
       "mcp__vyductan-tasks__flows_for_task",
       "mcp__vyductan-tasks__get_flow",
-      "mcp__vyductan-tasks__list_flows"
+      "mcp__vyductan-tasks__list_flows",
+      "mcp__vyductan-tasks__update_task",
+      "mcp__vyductan-tasks__create_task"
     ],
     "deny": [
       "Edit",
@@ -57,6 +59,8 @@
       "Edit(~/.vyductan-team/gate/**)",
       "Edit(~/.vyductan-team/verdicts)",
       "Edit(~/.vyductan-team/verdicts/**)",
+      "Edit(~/.vyductan-team/countersign)",
+      "Edit(~/.vyductan-team/countersign/**)",
       "mcp__codegraph",
       "mcp__supabase-eval",
       "Read(~/Library/Application Support/orca/orca-runtime.json)"
@@ -66,7 +70,8 @@
     "filesystem": {
       "denyWrite": [
         "~/.vyductan-team/gate",
-        "~/.vyductan-team/verdicts"
+        "~/.vyductan-team/verdicts",
+        "~/.vyductan-team/countersign"
       ]
     }
   },
@@ -86,14 +91,12 @@
     "learning-output-style@claude-plugins-official": false,
     "plugin-dev@claude-plugins-official": false,
     "pr-review-toolkit@claude-plugins-official": false,
-    "pstack@cursor-plugins": false,
     "pyright-lsp@claude-plugins-official": false,
     "rust-analyzer-lsp@claude-plugins-official": false,
     "security-guidance@claude-plugins-official": false,
     "skill-creator@claude-plugins-official": false,
     "swift-lsp@claude-plugins-official": false,
     "typescript-lsp@claude-plugins-official": false,
-    "understand-anything@understand-anything": false,
     "vercel@claude-plugins-official": false,
     "vyductan-tasks@vyductan-plugins": false
   },

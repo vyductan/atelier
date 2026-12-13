@@ -1,6 +1,6 @@
 """cos-bash-gate.py: what CoS's shell may run on Orca.
 
-    uv run --with pytest pytest -q team/orca/test_cos_bash_gate.py
+    PYTHONDONTWRITEBYTECODE=1 uv run --with pytest pytest -q team/orca/test_cos_bash_gate.py
 """
 from __future__ import annotations
 
@@ -19,14 +19,22 @@ gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 
 SEND = "orca orchestration send --to bot:Dev --type handoff --chat new --subject \"Task 0690532a\" --body-file - <<'BRIEF'"
+VDT_GATE = "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-gate.sh"
+VDT_COUNTERSIGN = (
+    "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-countersign.sh "
+    'agent/0123abcd 0123456789abcdef0123456789abcdef01234567 "old test asserted buggy behavior"'
+)
 
 
 @pytest.mark.parametrize("command", [
     "orca orchestration check",
     "orca orchestration check --wait --timeout-ms 540000",
     "orca orchestration inbox",
+    VDT_GATE,
+    VDT_COUNTERSIGN,
     SEND + "\nNEW task 0690532a\nBody with $HOME, `ticks`; && | > < (parens) \"quotes' and \\ stays literal\nBRIEF",
     SEND.replace("bot:Dev", "bot:Review").replace("handoff", "question") + "\nx\nBRIEF",
+    SEND.replace("bot:Dev", "bot:Tester").replace("Task 0690532a", "Test branch 0690532a") + "\nx\nBRIEF",
 ])
 def test_allowed(command: str) -> None:
     assert gate.verdict(command) is None
@@ -44,22 +52,28 @@ def test_allowed(command: str) -> None:
     "orca orchestration run-current",
     "orca orchestration reply --id msg_1 --body-file - <<'BRIEF'\nok\nBRIEF",
     "orca orchestration check\nrm -rf ~",
-    SEND.replace("'BRIEF'", "BRIEF") + "\nx\nBRIEF",            # unquoted delimiter expands $(…)
-    SEND + "\nx\nBRIEF\nrm -rf ~",                               # command after the heredoc
-    SEND + "\nx",                                                # heredoc never closed
-    SEND + "\nBRIEF\nmore\nBRIEF",                               # delimiter inside the body
-    SEND.replace("bot:Dev", "term_abc123") + "\nx\nBRIEF",       # the owner's terminal
-    SEND.replace("bot:Dev", "bot:Intake") + "\nx\nBRIEF",        # not a worker
+    VDT_GATE + " --check",
+    VDT_GATE + "; id",
+    VDT_GATE + "\nid",
+    VDT_COUNTERSIGN.replace("0123456789abcdef0123456789abcdef01234567", "short"),
+    VDT_COUNTERSIGN.replace("agent/0123abcd", "main"),
+    VDT_COUNTERSIGN.replace("old test asserted buggy behavior", 'a"; rm -rf ~ #'),
+    VDT_COUNTERSIGN.replace("old test asserted buggy behavior", "abc"),  # < 5 chars
+    VDT_COUNTERSIGN + " && id",
+    SEND.replace("'BRIEF'", "BRIEF") + "\nx\nBRIEF",
+    SEND + "\nx\nBRIEF\nrm -rf ~",
+    SEND + "\nx",
+    SEND + "\nBRIEF\nmore\nBRIEF",
+    SEND.replace("bot:Dev", "term_abc123") + "\nx\nBRIEF",
+    SEND.replace("bot:Dev", "bot:Intake") + "\nx\nBRIEF",
     SEND.replace("--to bot:Dev", "--to bot:Dev --to term_abc") + "\nx\nBRIEF",
-    SEND.replace("--to bot:Dev", "--to bot:Dev '--to' term_abc") + "\nx\nBRIEF",   # quoted flag hides a 2nd target
+    SEND.replace("--to bot:Dev", "--to bot:Dev '--to' term_abc") + "\nx\nBRIEF",
     SEND.replace("--chat new", "--chat new \"--on\" devbox") + "\nx\nBRIEF",
     SEND.replace("--chat new", "--chat new --pairing-code orca://x") + "\nx\nBRIEF",
-    # Review 2026-12-01: an unclosed quote on the opener swallows the "heredoc"; its body then
-    # closes the quote and the next line runs as a command.
     "orca orchestration send --to bot:Dev --type handoff --chat new --subject \"x --body-file - <<'BRIEF'\n\"\nrm -rf ~\nBRIEF",
     SEND.replace("Task 0690532a", "Task \" ; rm -rf ~ ; \"") + "\nx\nBRIEF",
     SEND.replace("Task 0690532a", "it's") + "\nx\nBRIEF",
-    SEND.replace("--chat new ", "") + "\nx\nBRIEF",              # always a new chat
+    SEND.replace("--chat new ", "") + "\nx\nBRIEF",
 ])
 def test_refused(command: str) -> None:
     assert gate.verdict(command) is not None
@@ -72,4 +86,5 @@ def run(event: dict) -> subprocess.CompletedProcess:
 def test_hook_exit_codes() -> None:
     assert run({"tool_name": "Bash", "tool_input": {"command": "ls"}}).returncode == 2
     assert run({"tool_name": "Bash", "tool_input": {"command": "orca orchestration inbox"}}).returncode == 0
+    assert run({"tool_name": "Bash", "tool_input": {"command": VDT_GATE}}).returncode == 0
     assert run({"tool_name": "Read", "tool_input": {"file_path": "/etc/hosts"}}).returncode == 0

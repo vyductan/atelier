@@ -82,7 +82,9 @@
       "Edit(~/.vyductan-team/gate)",
       "Edit(~/.vyductan-team/gate/**)",
       "Edit(~/.vyductan-team/verdicts)",
-      "Edit(~/.vyductan-team/verdicts/**)"
+      "Edit(~/.vyductan-team/verdicts/**)",
+      "Edit(~/.vyductan-team/countersign)",
+      "Edit(~/.vyductan-team/countersign/**)"
     ]
   },
   "sandbox": {
@@ -96,6 +98,7 @@
     "filesystem": {
       "allowWrite": [
         "~/.vyductan-team/review/runs",
+        "~/.vyductan-team/review/redcheck",
         "~/.vyductan-team/review/pnpm",
         "~/Developer/vyductan-agent/node_modules",
         "~/Developer/vyductan-agent/**/node_modules"
@@ -123,7 +126,8 @@
       "denyWrite": [
         "~/.vyductan-team/review/.claude",
         "~/.vyductan-team/gate",
-        "~/.vyductan-team/verdicts"
+        "~/.vyductan-team/verdicts",
+        "~/.vyductan-team/countersign"
       ]
     },
     "network": {

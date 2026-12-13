@@ -1,0 +1,116 @@
+"""Unit tests for vdt-precheck.py (no network, no real MCP tokens)."""
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+PATH = Path(__file__).parent / "bin" / "vdt-precheck.py"
+spec = importlib.util.spec_from_file_location("vdt_precheck", PATH)
+assert spec and spec.loader
+P = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(P)
+
+
+def fake_caller(triage=None, todo=None, testing=None, by_id=None):
+    calls: list[tuple[str, dict]] = []
+
+    def call(name: str, arguments: dict) -> dict:
+        calls.append((name, arguments))
+        if name == "list_tasks":
+            st = arguments.get("status")
+            if st == "triage":
+                return {"tasks": triage or []}
+            if st == "todo":
+                return {"tasks": todo or []}
+            if st == "testing":
+                return {"tasks": testing or []}
+        if name == "get_task":
+            return {"task": (by_id or {})[arguments["taskId"]]}
+        raise AssertionError(f"unexpected call {name} {arguments}")
+
+    return call, calls
+
+
+def test_parse_mcp_reply_supports_json_and_sse() -> None:
+    json_body = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "{\"tasks\": [1]}"}]}})
+    assert P.parse_mcp_reply("application/json", json_body, 1) == {"tasks": [1]}
+
+    sse_body = (
+        "event: message\n"
+        f"data: {json.dumps({'jsonrpc': '2.0', 'id': 2, 'result': {'content': [{'type': 'text', 'text': '{\"ok\": true}'}]}})}\n\n"
+    )
+    assert P.parse_mcp_reply("text/event-stream", sse_body, 2) == {"ok": True}
+
+
+def test_triage_ignores_containers_and_catches_untriaged_todo() -> None:
+    c1, _ = fake_caller(
+        triage=[{"id": "c1", "type_code": "feature", "markers": []}],
+        todo=[{"id": "t1", "type_code": "feat", "markers": ["Triage: ready-for-human"]}],
+    )
+    assert P.has_triage_work(c1) is False
+
+    c2, _ = fake_caller(
+        triage=[{"id": "t2", "type_code": "bug", "markers": []}],
+        todo=[],
+    )
+    assert P.has_triage_work(c2) is True
+
+    c3, _ = fake_caller(
+        triage=[],
+        todo=[{"id": "t3", "type_code": "refactor", "markers": []}],
+    )
+    assert P.has_triage_work(c3) is True
+
+
+def test_dev_checks_markers_and_depends_completion() -> None:
+    dep1 = "11111111-1111-4111-8111-111111111111"
+    dep2 = "22222222-2222-4222-8222-222222222222"
+
+    c_blocked, _ = fake_caller(
+        todo=[
+            {"id": "a", "type_code": "feat", "markers": ["Bot: Dev", "Triage: ready-for-human"]},
+            {"id": "b", "type_code": "feat", "markers": ["Bot: Dev", "Plan: proposed"]},
+            {"id": "c", "type_code": "feat", "markers": ["Bot: Dev", f"Depends: {dep1}"]},
+            {"id": "cont", "type_code": "module", "markers": ["Bot: Dev"]},
+        ],
+        by_id={dep1: {"id": dep1, "status_code": "todo"}},
+    )
+    assert P.has_dev_work(c_blocked) is False
+
+    c_ready, _ = fake_caller(
+        todo=[
+            {"id": "c", "type_code": "feat", "markers": ["Bot: Dev", f"Depends: {dep1}, {dep2}"]},
+        ],
+        by_id={
+            dep1: {"id": dep1, "status_code": "completed"},
+            dep2: {"id": dep2, "status_code": "completed"},
+        },
+    )
+    assert P.has_dev_work(c_ready) is True
+
+
+def test_testing_skips_containers_and_bot_test_or_triage_markers() -> None:
+    c_none, _ = fake_caller(
+        testing=[
+            {"id": "1", "type_code": "feat", "markers": ["Bot-test: cannot (2026-12-04)"]},
+            {"id": "2", "type_code": "bug", "markers": ["Triage: ready-for-human"]},
+            {"id": "3", "type_code": "workspace", "markers": []},
+        ]
+    )
+    assert P.has_testing_work(c_none) is False
+
+    c_one, _ = fake_caller(
+        testing=[
+            {"id": "1", "type_code": "feat", "markers": ["Bot-test: cannot (2026-12-04)"]},
+            {"id": "2", "type_code": "feat", "markers": []},
+        ]
+    )
+    assert P.has_testing_work(c_one) is True
+
+
+def test_main_missing_config_returns_2(tmp_path: Path) -> None:
+    assert P.main(["dev"], config_path=tmp_path / "missing.json") == 2
+    assert P.main(["invalid"], config_path=tmp_path / "missing.json") == 2
