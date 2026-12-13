@@ -1,0 +1,33 @@
+name: Dispatcher Team Checks
+
+on:
+  pull_request:
+    branches: ["main", "dev"]
+    paths:
+      - "apps/dispatcher/team/**"
+      - ".github/workflows/dispatcher-team.yml"
+  push:
+    branches: ["main", "dev"]
+    paths:
+      - "apps/dispatcher/team/**"
+      - ".github/workflows/dispatcher-team.yml"
+  workflow_dispatch:
+
+jobs:
+  check-team:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install zsh
+        run: sudo apt-get update && sudo apt-get install -y zsh
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pytest
+        run: pip install pytest
+
+      - name: Run dispatcher team checks
+        run: apps/dispatcher/team/bin/check-team.sh --ci

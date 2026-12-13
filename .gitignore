@@ -93,3 +93,8 @@ _*.md
 _*.sql
 _*.html
 _*.json
+
+# python
+__pycache__/
+*.py[cod]
+.pytest_cache/

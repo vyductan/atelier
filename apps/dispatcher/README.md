@@ -1,8 +1,20 @@
 # Atelier Dispatcher
 
-The bot team for vyductan.dev tasks: **OpenMausBot** runs the bots (`team/`), and
-this **bridge** hands tasks to them and writes the results back. Spec: the
-"Atelier Dispatcher" feature task on vyductan.dev (project `vyductan`).
+Manages the autonomous delivery bot team (`team/`).
+
+## Orca Bot Team (`vyductan` — Active)
+
+The active `vyductan-tasks` loop runs inside Orca (`CoS`, `Dev`, `Review`, `Tester`, `Intake`, `Ops`), scheduled daily at `20:00` (`Asia/Ho_Chi_Minh`) with precheck (`triage -> dev/ship -> testing`):
+
+- **Install & verify bots:** `PYTHONDONTWRITEBYTECODE=1 python3 team/orca/install-orca.py` (`--check` locally, `--check-souls` in CI) installs derived settings, hooks, skills, and `SOUL.md` into `~/.orca/bots/<bot>/`.
+- **Team checks:** `pnpm test:dispatcher:team` (`team/bin/check-team.sh`) runs all Python tests under `team/bin/` & `team/orca/`, `install-orca.py --check`, and shell syntax checks (`zsh -n`/`bash -n`).
+- **Precheck & status:** `team/orca/bin/vdt-precheck.py <triage|dev|testing|all>` gates scheduled runs; `team/orca/bin/vdt-status.py [id8]` prints a read-only summary (schedule, latest `CoS` chat, verdict/countersign queues, `gate.log` tail, open `agent/*` PRs, worktree status).
+- **Delivery gate (`team/bin/vdt_gate.py`, `vdt-gate.sh`, `vdt-countersign.sh`):** enforces `Review` pass + `Tester` verdict (`pass`/`cannot`) + `CoS` countersign for modified existing tests, pushes `agent/<id8>`, watches the 5 GitHub Actions jobs + Vercel preview, squash-merges to `main`, and polls Vercel production ready.
+- **E2E stack (`team/bin/e2e-stack.sh [doctor|branch|down]`):** manages the sandboxed Chromium/Next `:3100/:3111` stack backed by **Kiri** Docker (`~/.kiri/bin/docker`, replacing OrbStack). State/verdict queues live under `~/.vyductan-team/`.
+
+## OpenMausBot Bridge (legacy / `bl3q`)
+
+**OpenMausBot** runs legacy/`bl3q` bots (`team/`), and this **bridge** hands tasks to them and writes the results back. Spec: the "Atelier Dispatcher" feature task on vyductan.dev (project `vyductan`).
 
 ## How work flows
 

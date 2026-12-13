@@ -3,6 +3,7 @@
 #
 #     /bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh                            # up on origin/main
 #     /bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh branch agent/<8> <sha40> # up on pre-merge branch (must pass Review + gate allowlist)
+#     /bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh doctor                     # read-only preflight check
 #     /bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh down                       # stop
 #
 # Tester's `excludedCommands` lists exactly these forms. Inside Claude Code's macOS sandbox
@@ -43,19 +44,60 @@ stop() {
   return 0
 }
 
+doctor() {
+  local fail=0 mgr="none"
+  command -v kiri >/dev/null 2>&1 && mgr="kiri"
+  [[ $mgr == none ]] && command -v orbctl >/dev/null 2>&1 && mgr="orbctl"
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    print "OK: docker reachable (manager=$mgr)"
+  else
+    print -u2 "FAIL: docker unreachable (manager=$mgr, PATH=$PATH)"
+    fail=1
+  fi
+  for bin in node pnpm; do
+    if command -v "$bin" >/dev/null 2>&1; then
+      print "OK: $bin at $(command -v "$bin")"
+    else
+      print -u2 "FAIL: $bin missing on PATH"
+      fail=1
+    fi
+  done
+  if [[ -d /Users/vyductan/Library/Caches/ms-playwright ]]; then
+    print "OK: playwright cache present"
+  else
+    print -u2 "FAIL: missing /Users/vyductan/Library/Caches/ms-playwright"
+    fail=1
+  fi
+  if [[ -d $REPO ]]; then
+    print "OK: repo present ($REPO)"
+  else
+    print -u2 "FAIL: missing repo ($REPO)"
+    fail=1
+  fi
+  for wt in $SRV $TST; do
+    if [[ -d $wt ]]; then
+      print "INFO: worktree exists ($wt)"
+    else
+      print "INFO: worktree not created yet ($wt)"
+    fi
+  done
+  return $fail
+}
+
 TARGET_BRANCH=""
 TARGET_SHA=""
 case "$#:${1:-}" in
   0:) ;;
+  1:doctor) doctor; exit $? ;;
   1:down) stop; print "e2e stack: stopped"; exit 0 ;;
   3:branch)
     TARGET_BRANCH=${2:-}
     TARGET_SHA=${3:-}
     [[ $TARGET_BRANCH =~ '^agent/[0-9a-f]{8}$' && $TARGET_SHA =~ '^[0-9a-f]{40}$' ]] || {
-      print -u2 "dùng: e2e-stack.sh [down | branch agent/<8 hex> <40-char sha>]"; exit 2
+      print -u2 "dùng: e2e-stack.sh [doctor | down | branch agent/<8 hex> <40-char sha>]"; exit 2
     }
     ;;
-  *) print -u2 "dùng: e2e-stack.sh [down | branch agent/<8 hex> <40-char sha>]"; exit 2 ;;
+  *) print -u2 "dùng: e2e-stack.sh [doctor | down | branch agent/<8 hex> <40-char sha>]"; exit 2 ;;
 esac
 
 git -C $REPO fetch -q origin main || { print -u2 "git fetch hỏng"; exit 1 }
@@ -151,6 +193,7 @@ SECRET=e2e-auth-secret-not-used-anywhere-else-0000
   SUPABASE_SERVICE_ROLE_KEY=$SVC \
   SUPABASE_JWT_SECRET=$JWT \
   AUTH_SECRET=$SECRET BETTER_AUTH_SECRET=$SECRET AUTH_COOKIE_PREFIX=better-auth \
+  ADMIN_EMAIL_ADDRESS=e2e-admin@example.com \
   RESEND_API_KEY=re_e2e_not_a_real_key \
   nohup pnpm dev > $RUN/app.log 2>&1 & print $! > $RUN/app.pid)
 

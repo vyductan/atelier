@@ -56,7 +56,10 @@ REPLY_CMD = f"/bin/zsh -f {TEAM}/orca/bin/orca-reply.sh {{bot}} *"  # bound to t
 
 
 def owner_plugins() -> list[str]:
-    s = json.loads((HOME / ".claude" / "settings.json").read_text())
+    settings_path = HOME / ".claude" / "settings.json"
+    if not settings_path.is_file():
+        return []
+    s = json.loads(settings_path.read_text())
     return sorted(k for k, v in (s.get("enabledPlugins") or {}).items() if v)
 
 
@@ -213,7 +216,12 @@ HANDOFF = """- You run in Orca. Your Bash is limited by `cos-bash-gate.py` to th
 """
 
 
-def main(check: bool) -> int:
+def main(check: bool, check_souls: bool = False) -> int:
+    if check_souls:
+        for bot in OLD_HOME:
+            adapt_soul(bot)
+        print(f"souls ok ({len(OLD_HOME)} bots)")
+        return 0
     plugins = owner_plugins()
     out = ORCA / "settings"
     out.mkdir(exist_ok=True)
@@ -226,8 +234,14 @@ def main(check: bool) -> int:
             if not check:
                 path.write_text(text)
     if check:
-        print("up to date" if not changed else f"out of date: {changed}")
-        return 1 if changed else 0
+        for bot in OLD_HOME:
+            adapt_soul(bot)
+        if changed:
+            print(f"out of date: {changed}")
+            return 1
+        print("up to date")
+        print(f"souls ok ({len(OLD_HOME)} bots)")
+        return 0
     for worker in WORKERS:
         outbox_dir = HOME / ".vyductan-team" / worker / "outbox"
         outbox_dir.mkdir(parents=True, exist_ok=True)
@@ -286,4 +300,4 @@ def main(check: bool) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main("--check" in sys.argv))
+    sys.exit(main("--check" in sys.argv, check_souls="--check-souls" in sys.argv))

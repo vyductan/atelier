@@ -76,3 +76,20 @@ def test_other_workers_keep_outbox_and_reply_command(bot: str) -> None:
         f"/bin/zsh -f {install_orca.TEAM}/orca/bin/orca-reply.sh {bot} *"
         in sb["excludedCommands"]
     )
+
+
+def test_adapt_soul_all_bots() -> None:
+    for bot in install_orca.OLD_HOME:
+        adapted = install_orca.adapt_soul(bot)
+        assert adapted.strip()
+    assert "coordinate_bots" not in install_orca.adapt_soul("cos")
+
+
+def test_build_settings_all_bots() -> None:
+    for bot in install_orca.OLD_HOME:
+        cfg = install_orca.build_settings(bot, [])
+        assert "permissions" in cfg
+
+
+def test_check_souls_cli() -> None:
+    assert install_orca.main(check=False, check_souls=True) == 0
