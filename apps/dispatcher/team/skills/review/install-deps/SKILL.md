@@ -11,12 +11,13 @@ Your sandbox lets this work, and only this way: the npm registry (plus `cdn.shee
 
    ```bash
    W=~/Developer/vyductan-agent; P=~/.vyductan-team/review/pnpm
-   cd $W && XDG_CACHE_HOME=$P/cache XDG_STATE_HOME=$P/state XDG_DATA_HOME=$P/data \
-     pnpm install --frozen-lockfile --store-dir $P/store > ~/.vyductan-team/review/runs/install.txt 2>&1; echo "exit $?"
+   cd $W && CI=1 pnpm_config_store_dir=$P/store \
+     XDG_CACHE_HOME=$P/cache XDG_STATE_HOME=$P/state XDG_DATA_HOME=$P/data \
+     pnpm install --frozen-lockfile --prefer-offline --store-dir $P/store > ~/.vyductan-team/review/runs/install.txt 2>&1; echo "exit $?"
    tail -20 ~/.vyductan-team/review/runs/install.txt
    ```
 
-   The first install fills the store and takes a while; later ones reuse it and take seconds when nothing changed.
+   The first install fills the store and takes a while; later ones reuse it and take seconds when nothing changed. Never point `--store-dir` or `pnpm_config_store_dir` inside `$W` (e.g. `$W/.pnpm-store`), because writing `.pnpm-store/` inside the worktree dirties git and blocks `fresh-worktree.sh` on the next task.
 2. Never drop `--frozen-lockfile`, never run `pnpm add`, `pnpm update` or `pnpm install` without it, and never edit `package.json`, `pnpm-lock.yaml` or `pnpm-workspace.yaml`: you check Dev's dependencies, you do not change them.
 3. If the branch changed `package.json`, `pnpm-lock.yaml` or `pnpm-workspace.yaml` (see `git -C $W diff --name-only origin/main...HEAD`), say so in your review: the owner should look at new or upgraded packages when merging.
 4. If the install fails, quote the error's last lines, say "could not install", and judge from the code. A failed install is not by itself a fail: a lockfile out of date with `package.json` is (Dev broke the install), a network or sandbox error is not.

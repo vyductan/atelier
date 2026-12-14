@@ -127,7 +127,8 @@
         "~/.vyductan-team/review/.claude",
         "~/.vyductan-team/gate",
         "~/.vyductan-team/verdicts",
-        "~/.vyductan-team/countersign"
+        "~/.vyductan-team/countersign",
+        "~/Developer/vyductan-agent/.pnpm-store"
       ]
     },
     "network": {

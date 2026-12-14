@@ -42,6 +42,8 @@ TEMPLATE=${0:A:h:h}/settings/dev.json
 ORCA_TEMPLATE=${0:A:h:h}/orca/settings/dev.json
 ORCA_INSTALLED=/Users/vyductan/.orca/bots/dev/.claude/settings.json
 DEV_RUN=/Users/vyductan/.vyductan-team/dev
+REVIEW_PNPM=/Users/vyductan/.vyductan-team/review/pnpm
+STORE_DIR="$REVIEW_PNPM/store"
 
 stop() { echo "STOP: $1"; exit "${2:-6}"; }
 [[ -f "$WT/.git" && ! -L "$WT/.git" && "$(<"$WT/.git")" == "gitdir: $ADMIN" ]] ||
@@ -93,6 +95,10 @@ for line in ${(f)"$(git status --porcelain)"}; do
     git checkout -q -- "$p" && echo "restored $p: only next dev's managed block had changed"
   fi
 done
+if [[ -d "$WT/.pnpm-store" && ! -L "$WT/.pnpm-store" ]] && ! git ls-files --error-unmatch .pnpm-store >/dev/null 2>&1; then
+  /bin/rm -rf -- "$WT/.pnpm-store"
+  echo "removed untracked .pnpm-store left in worktree"
+fi
 if [[ -n "$(git status --porcelain)" ]]; then
   echo "STOP: the worktree has uncommitted changes; report them, do not discard them."
   exit 3
@@ -105,15 +111,20 @@ fi
 git fetch -q origin main || { echo "STOP: git fetch origin main failed."; exit 4; }
 git switch -q --detach origin/main || { echo "STOP: could not switch to origin/main."; exit 5; }
 
-# Dependencies: install ONLY from trusted origin/main's lockfile so Dev can run CI-parity checks offline.
+# Dependencies: install ONLY from trusted origin/main's lockfile using the shared team store
+# so Dev and Review stay aligned and never write `.pnpm-store/` inside the worktree.
 LOCK_SHA=$(git rev-parse HEAD:pnpm-lock.yaml)
 STAMP="$WT/node_modules/.dev-lock-$LOCK_SHA"
-if [[ ! -e "$STAMP" ]]; then
-  /bin/mkdir -p "$DEV_RUN"
+if [[ ! -e "$STAMP" ]] || ! /usr/bin/grep -qF "$STORE_DIR/v11" "$WT/node_modules/.modules.yaml" 2>/dev/null; then
+  /bin/mkdir -p "$DEV_RUN" "$REVIEW_PNPM/cache" "$REVIEW_PNPM/state" "$REVIEW_PNPM/data" "$STORE_DIR"
   if ! (
     unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_CONFIG_NOSYSTEM
     cd "$WT" && PATH=/Users/vyductan/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin \
-      CI=1 pnpm install --frozen-lockfile --prefer-offline > "$DEV_RUN/install.log" 2>&1
+      CI=1 pnpm_config_store_dir="$STORE_DIR" \
+      XDG_CACHE_HOME="$REVIEW_PNPM/cache" \
+      XDG_STATE_HOME="$REVIEW_PNPM/state" \
+      XDG_DATA_HOME="$REVIEW_PNPM/data" \
+      pnpm install --frozen-lockfile --prefer-offline --store-dir "$STORE_DIR" > "$DEV_RUN/install.log" 2>&1
   ); then
     echo "STOP: pnpm install --frozen-lockfile failed; see ~/.vyductan-team/dev/install.log."
     exit 7
