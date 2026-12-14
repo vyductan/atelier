@@ -20,14 +20,14 @@ COUNTERSIGN_CMD = re.compile(
     r'agent/[0-9a-f]{8} [0-9a-f]{40} "[A-Za-z0-9 ._:/-]{5,160}"$'
 )
 OPENER = re.compile(
-    r"^orca orchestration send --to bot:(?:Dev|Review|Tester) --type (?:handoff|question) --chat new"
+    r"^orca orchestration send --to bot:(?:Dev|Review|Tester|QA|Retro) --type (?:handoff|question) --chat new"
     r' --subject "[A-Za-z0-9 ._:-]{1,80}" --body-file - <<' r"'BRIEF'$"
 )
 FORMS = (
     "CoS's shell runs only: `orca orchestration check [--wait] [--timeout-ms N]`, `orca orchestration inbox`, "
     "`/bin/zsh -f .../team/bin/vdt-gate.sh`, "
     '`/bin/zsh -f .../team/bin/vdt-countersign.sh agent/<8 hex> <sha40> "<reason>"`, '
-    "or `orca orchestration send --to bot:<Dev|Review|Tester> --type <handoff|question> --chat new "
+    "or `orca orchestration send --to bot:<Dev|Review|QA|Tester|Retro> --type <handoff|question> --chat new "
     '--subject "<words>" --body-file - <<\'BRIEF\' ... BRIEF`'
 )
 

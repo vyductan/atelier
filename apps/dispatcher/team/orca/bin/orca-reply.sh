@@ -1,5 +1,5 @@
 #!/bin/zsh -f
-# The one way Dev, Review and Tester answer CoS on Orca:
+# The one way Dev, Review, Tester (QA), and Retro answer CoS on Orca:
 #
 #     /bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/orca/bin/orca-reply.sh <bot> <msg id> <body file>
 #
@@ -26,7 +26,7 @@ export HOME=/Users/vyductan USER=vyductan LANG=en_US.UTF-8 PATH=/usr/bin:/bin
 stop() { print -u2 "orca-reply: $1"; exit 2 }
 (( $# == 3 )) || stop "usage: orca-reply.sh <bot> <msg id> <body file>"
 bot=$1 id=$2 body=$3
-[[ $bot == (dev|review|tester) ]] || stop "unknown bot: $bot"
+[[ $bot == (dev|review|tester|retro) ]] || stop "unknown bot: $bot"
 [[ $id =~ '^msg_[0-9a-f]{8,40}$' ]] || stop "not a message id: $id"
 [[ $sess =~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' ]] || stop "no Orca session (ORCA_AGENT_SESSION_ID)"
 outbox=/Users/vyductan/.vyductan-team/$bot/outbox

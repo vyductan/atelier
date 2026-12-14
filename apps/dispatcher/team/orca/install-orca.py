@@ -47,8 +47,9 @@ OLD_HOME = {  # the bot's OMB folder: where its .mcp.json (token) lives
     "dev": HOME / "Developer/vyductan-agent",
     "review": HOME / ".vyductan-team/review",
     "tester": HOME / ".vyductan-team/tester",
+    "retro": HOME / ".vyductan-team/retro",
 }
-WORKERS = ("dev", "review", "tester")  # bots that read the shared worker.md
+WORKERS = ("dev", "review", "tester", "retro")  # bots that read the shared worker.md
 USER_MCP_DENY = ("mcp__codegraph", "mcp__supabase-eval")
 # Holds the Orca runtime's authToken (full control of Orca, agents with no sandbox included).
 RUNTIME_READ_DENY = "Read(~/Library/Application Support/orca/orca-runtime.json)"
@@ -119,7 +120,7 @@ def build_settings(bot: str, plugins: list[str]) -> dict:
         special = re.compile(r"[\[\]*?\\{}!]")
         team_root = HOME / ".vyductan-team"
         dev_root = team_root / "dev"
-        team_names = {"gate", "verdicts", "countersign", "e2e-stack", "review", "tester", "cos", "intake", "ops"}
+        team_names = {"gate", "verdicts", "countersign", "e2e-stack", "review", "tester", "retro", "cos", "intake", "ops"}
         if team_root.is_dir():
             team_names |= {p.name for p in team_root.iterdir() if not special.search(p.name)}
         dev_names = {"install.log", ".claude", "runs", ".mcp.json"}
@@ -153,8 +154,74 @@ def build_settings(bot: str, plugins: list[str]) -> dict:
     return s
 
 
-def adapt_soul(bot: str) -> str:
+def resolve_bot_home(bot: str, bots_root: Path | None = None) -> Path | None:
+    root = bots_root or BOTS
+    candidates = [root / bot]
+    if bot == "tester":
+        candidates.append(root / "qa")
+    for candidate in candidates:
+        if (candidate / "bot.json").is_file():
+            return candidate
+    if not root.is_dir():
+        return None
+    wanted_names = {"qa", "tester"} if bot == "tester" else {bot}
+    for entry in sorted(root.iterdir()):
+        meta = entry / "bot.json"
+        if not meta.is_file():
+            continue
+        try:
+            name = str(json.loads(meta.read_text()).get("name") or "").strip().lower()
+        except (OSError, json.JSONDecodeError):
+            continue
+        if name in wanted_names:
+            return entry
+    return None
+
+
+def _sync_skills_dir(skills_dir: Path, src_skills: list[Path]) -> None:
+    skills_dir.mkdir(parents=True, exist_ok=True)
+    wanted_skill_names = {s.name for s in src_skills}
+    for existing in skills_dir.iterdir():
+        if existing.name not in wanted_skill_names:
+            if existing.is_dir() and not existing.is_symlink():
+                shutil.rmtree(existing, ignore_errors=True)
+            else:
+                existing.unlink(missing_ok=True)
+    for skill in src_skills:
+        dest = skills_dir / skill.name
+        if dest.is_dir() and not dest.is_symlink():
+            shutil.rmtree(dest, ignore_errors=True)
+        elif dest.exists() or dest.is_symlink():
+            dest.unlink(missing_ok=True)
+        shutil.copytree(skill, dest)
+
+
+def install_skills(home: Path, src_skills: list[Path], agent: str) -> Path:
+    claude_skills = home / ".claude" / "skills"
+    root_skills = home / "skills"
+    if root_skills.is_dir() or claude_skills.is_symlink() or agent != "claude":
+        _sync_skills_dir(root_skills, src_skills)
+        agents_dir = home / ".agents"
+        agents_dir.mkdir(exist_ok=True)
+        agents_skills = agents_dir / "skills"
+        if not agents_skills.exists() and not agents_skills.is_symlink():
+            agents_skills.symlink_to(root_skills)
+        if claude_skills.is_dir() and not claude_skills.is_symlink():
+            _sync_skills_dir(claude_skills, src_skills)
+        return root_skills
+    _sync_skills_dir(claude_skills, src_skills)
+    return claude_skills
+
+
+def adapt_soul(
+    bot: str,
+    *,
+    qa_bot_name: str = "QA",
+    has_retro: bool = True,
+    bot_home: Path | None = None,
+) -> str:
     text = (TEAM / "souls" / f"{bot}.md").read_text()
+    bot_dir = bot_home or (BOTS / bot)
 
     def swap(old: str, new: str) -> None:
         nonlocal text
@@ -163,45 +230,61 @@ def adapt_soul(bot: str) -> str:
         text = text.replace(old, new)
 
     if bot in WORKERS:
-        old_path = {"dev": f"{HOME}/Developer/vyductan-agent", "review": f"{HOME}/.vyductan-team/review",
-                    "tester": f"{HOME}/.vyductan-team/tester"}[bot]
-        swap(f"`{old_path}/.claude/worker.md`", f"`{BOTS}/{bot}/.claude/worker.md`")
+        old_path = {
+            "dev": f"{HOME}/Developer/vyductan-agent",
+            "review": f"{HOME}/.vyductan-team/review",
+            "tester": f"{HOME}/.vyductan-team/tester",
+            "retro": f"{HOME}/.vyductan-team/retro",
+        }[bot]
+        swap(f"`{old_path}/.claude/worker.md`", f"`{bot_dir}/.claude/worker.md`")
     if bot in WORKERS:
-        where = (f"Your Orca folder is `{BOTS}/dev`, not the worktree: start every task with "
-                 f"`cd {HOME}/Developer/vyductan-agent` (the shell keeps that folder for the rest of the run). "
-                 if bot == "dev" else "Work in the folders this soul names, not in your Orca folder. ")
+        where = (
+            f"Your Orca folder is `{bot_dir}`, not the worktree: start every task with "
+            f"`cd {HOME}/Developer/vyductan-agent` (the shell keeps that folder for the rest of the run). "
+            if bot == "dev"
+            else "Work in the folders this soul names, not in your Orca folder. "
+        )
         text += (
             "\n## On Orca\n\n"
             f"You run in Orca. {where}CoS's brief arrives as mail; its last line reads "
-            "`[Reply: orca orchestration reply --id <msg id> …]`. Never run `orca` yourself (your sandbox blocks it). "
+            "`[Reply: orca orchestration reply --id <msg id> …]`. Never run `orca` directly; always reply through `orca-reply.sh` below. "
             "When you are done, answer exactly once:\n\n"
             f"1. Write your whole report (as the rules above say) to a new file `{HOME}/.vyductan-team/{bot}/outbox/<msg id>.md`, "
             "with one Bash call: `cat > <that file> <<'REPORT'`, the report, then a line `REPORT`.\n"
             f"2. Call Bash with exactly `/bin/zsh -f {TEAM}/orca/bin/orca-reply.sh {bot} <msg id> {HOME}/.vyductan-team/{bot}/outbox/<msg id>.md` "
             "and nothing before or after it. It prints the new message id; if it refuses, fix what it names and run it again.\n\n"
-            "Your final message then only says that the report was sent.\n")
+            "Your final message then only says that the report was sent.\n"
+        )
     if bot == "cos":
-        swap("- You never edit files or run shell commands. Your working folder blocks both.",
-             "- You never edit files. Your shell runs only `orca orchestration ...`, `vdt-gate.sh`, and `vdt-countersign.sh` below; a hook refuses anything else.")
-        swap(text[text.index("- **The same bot more than once"):text.index("## Handing work to Dev")],
-             HANDOFF)
+        swap(
+            "- You never edit files or run shell commands. Your working folder blocks both.",
+            "- You never edit files. Your shell runs only `orca orchestration ...`, `vdt-gate.sh`, and `vdt-countersign.sh` below; a hook refuses anything else.",
+        )
+        swap(text[text.index("- **The same bot more than once"):text.index("## Handing work to Dev")], HANDOFF)
         swap(" Every `coordinate_bots` call passes `in_my_folder: false`.", "")
-        swap("You cannot read your own installed copy, because your folder is inside `~/.atelier`, which is blocked so no bot can read OpenMausBot's tokens.",
-             "On Orca the derived copy is `team/orca/settings/cos.json`, installed as `.claude/settings.json` in your folder.")
+        swap(
+            "You cannot read your own installed copy, because your folder is inside `~/.atelier`, which is blocked so no bot can read OpenMausBot's tokens.",
+            "On Orca the derived copy is `team/orca/settings/cos.json`, installed as `.claude/settings.json` in your folder.",
+        )
+        if qa_bot_name != "QA":
+            text = re.sub(r"\bQA\b", qa_bot_name, text)
+        if not has_retro:
+            text += "\n(Note: Retro bot is not yet created in Orca; skip Step 8 Retro until it is installed.)\n"
     if bot == "ops":
         swap("You cannot read your own installed", "On Orca the derived copy is `team/orca/settings/ops.json`. You cannot read your own installed")
     if bot == "intake":
-        swap('`find_image` with `source: "omb"` (`nth: 1` for the newest, `nth: 2` for the one before, …). Check that its age matches what the owner just sent.',
-             "`find_image` with `path`: the file Orca saved for that image (it names the path in the message, "
-             f"under `{HOME}/Library/Application Support/orca/agent-session-attachments/`). Check that its age matches what the owner just sent.")
-        swap("You cannot read your installed copy (your folder is inside `~/.atelier`, which is blocked).",
-             "On Orca the derived copy is `team/orca/settings/intake.json`.")
+        swap(
+            '`find_image` with `source: "omb"` (`nth: 1` for the newest, `nth: 2` for the one before, …). Check that its age matches what the owner just sent.',
+            "`find_image` with `path`: the file Orca saved for that image (it names the path in the message, "
+            f"under `{HOME}/Library/Application Support/orca/agent-session-attachments/`). Check that its age matches what the owner just sent.",
+        )
+        swap("You cannot read your installed copy (your folder is inside `~/.atelier`, which is blocked).", "On Orca the derived copy is `team/orca/settings/intake.json`.")
     return text
 
 
 HANDOFF = """- You run in Orca. Your Bash is limited by `cos-bash-gate.py` to these exact forms:
 
-  - Hand off to `Dev`, `Review`, or `Tester` (always `--chat new` so each run loads the current soul):
+  - Hand off to `Dev`, `Review`, `QA`, or `Retro` (always `--chat new` so each run loads the current soul):
     ```
     orca orchestration send --to bot:Dev --type handoff --chat new --subject "Task <first 8 chars of the id>" --body-file - <<'BRIEF'
     <the whole brief>
@@ -247,26 +330,26 @@ def main(check: bool, check_souls: bool = False) -> int:
         outbox_dir.mkdir(parents=True, exist_ok=True)
         outbox_dir.chmod(0o700)
     (HOME / ".vyductan-team" / "review" / "redcheck").mkdir(parents=True, exist_ok=True)
+    tester_home = resolve_bot_home("tester")
+    live_qa_name = "QA"
+    if tester_home is not None:
+        live_qa_name = str(json.loads((tester_home / "bot.json").read_text()).get("name") or "QA").strip() or "QA"
+    has_retro = resolve_bot_home("retro") is not None
     for bot in OLD_HOME:
-        home = BOTS / bot
-        if not (home / "bot.json").is_file():
-            sys.exit(f"no Orca bot at {home}: create it in Orca first")
+        home = resolve_bot_home(bot)
+        if home is None:
+            if bot == "retro":
+                print("skip retro: create Orca bot 'Retro' (claude / Opus 5.5) first, then re-run install-orca.py")
+                continue
+            sys.exit(f"no Orca bot for {bot} under {BOTS}: create it in Orca first")
+        agent = str(json.loads((home / "bot.json").read_text()).get("agent") or "claude").strip() or "claude"
         claude = home / ".claude"
         claude.mkdir(exist_ok=True)
         shutil.copyfile(out / f"{bot}.json", claude / "settings.json")
         if bot in WORKERS:
             shutil.copyfile(TEAM / "worker.md", claude / "worker.md")
-        skills_dir = claude / "skills"
         src_skills = sorted((TEAM / "skills" / bot).glob("*/")) if (TEAM / "skills" / bot).is_dir() else []
-        wanted_skill_names = {s.name for s in src_skills}
-        if skills_dir.is_dir():
-            for existing in skills_dir.iterdir():
-                if existing.name not in wanted_skill_names:
-                    shutil.rmtree(existing, ignore_errors=True)
-        for skill in src_skills:
-            dest = skills_dir / skill.name
-            shutil.rmtree(dest, ignore_errors=True)
-            shutil.copytree(skill, dest)
+        install_skills(home, src_skills, agent)
         if bot == "dev":
             wt = Path(WT).expanduser()
             if wt.is_dir():
@@ -294,8 +377,10 @@ def main(check: bool, check_souls: bool = False) -> int:
         if mcp.is_file():
             shutil.copyfile(mcp, home / ".mcp.json")
             (home / ".mcp.json").chmod(0o600)
-        (home / "SOUL.md").write_text(adapt_soul(bot))
-        print(f"installed {bot} -> {home}")
+        (home / "SOUL.md").write_text(
+            adapt_soul(bot, qa_bot_name=live_qa_name, has_retro=has_retro, bot_home=home)
+        )
+        print(f"installed {bot} ({agent}) -> {home}")
     return 0
 
 

@@ -35,6 +35,8 @@ VDT_COUNTERSIGN = (
     SEND + "\nNEW task 0690532a\nBody with $HOME, `ticks`; && | > < (parens) \"quotes' and \\ stays literal\nBRIEF",
     SEND.replace("bot:Dev", "bot:Review").replace("handoff", "question") + "\nx\nBRIEF",
     SEND.replace("bot:Dev", "bot:Tester").replace("Task 0690532a", "Test branch 0690532a") + "\nx\nBRIEF",
+    SEND.replace("bot:Dev", "bot:QA").replace("Task 0690532a", "Verify branch 0690532a") + "\nx\nBRIEF",
+    SEND.replace("bot:Dev", "bot:Retro").replace("Task 0690532a", "Retro 0690532a") + "\nx\nBRIEF",
 ])
 def test_allowed(command: str) -> None:
     assert gate.verdict(command) is None

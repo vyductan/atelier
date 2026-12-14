@@ -23,6 +23,10 @@ teams:
   # routines (CoS 10:00/15:00/20:00) are paused; the OMB bots below stay as they
   # were so bl3q and a switch back keep working. Edit the souls/settings here, then
   # run team/orca/install-orca.py.
+  # 2026-12-14 (owner's choice): Orca Bộ A multi-engine roster: CoS (Opus 5.5,
+  # Lead/grilling + orchestrator) -> Dev (antigravity/Gemini 4 Neon) -> Review
+  # (codex, 2-axis code-review + blast-radius) -> QA (Opus 5.5, renamed Tester) ->
+  # vdt-gate.sh -> Retro (read-only Opus 5.5, post-ship proposals).
   # The vyductan.dev team (owner's choice 2026-11-19): CoS is its Chief, so it
   # hears about Dev/Review/Ops failures and OpenMausBot retries their failed runs.
   # Since 2026-11-21 (owner's choice) CoS hands out the work itself with

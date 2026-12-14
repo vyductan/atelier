@@ -46,6 +46,7 @@ def test_dev_settings_subfences_vyductan_team_for_outbox(
         "~/.vyductan-team/countersign",
         "~/.vyductan-team/review",
         "~/.vyductan-team/tester",
+        "~/.vyductan-team/retro",
         "~/.vyductan-team/e2e-stack",
         "~/.vyductan-team/custom-sibling",
         "~/.vyductan-team/dev/install.log",
@@ -67,7 +68,7 @@ def test_dev_settings_subfences_vyductan_team_for_outbox(
     assert "Read(~/.vyductan-team/dev/outbox)" not in deny
 
 
-@pytest.mark.parametrize("bot", ["review", "tester"])
+@pytest.mark.parametrize("bot", ["review", "tester", "retro"])
 def test_other_workers_keep_outbox_and_reply_command(bot: str) -> None:
     cfg = install_orca.build_settings(bot, [])
     sb = cfg["sandbox"]
@@ -93,3 +94,42 @@ def test_build_settings_all_bots() -> None:
 
 def test_check_souls_cli() -> None:
     assert install_orca.main(check=False, check_souls=True) == 0
+
+
+def test_adapt_soul_cos_dynamic_qa_and_retro_flags() -> None:
+    default_cos = install_orca.adapt_soul("cos")
+    assert "`QA`" in default_cos
+    assert "skip Step 8 Retro" not in default_cos
+
+    compat_cos = install_orca.adapt_soul("cos", qa_bot_name="Tester", has_retro=False)
+    assert "**Tester**" in compat_cos
+    assert "**QA**" not in compat_cos
+    assert "skip Step 8 Retro" in compat_cos
+
+
+def test_resolve_bot_home_supports_qa_rename_and_missing_retro(tmp_path: Path) -> None:
+    qa_dir = tmp_path / "qa"
+    qa_dir.mkdir()
+    (qa_dir / "bot.json").write_text('{"name": "QA", "agent": "claude"}')
+    assert install_orca.resolve_bot_home("tester", bots_root=tmp_path) == qa_dir
+    assert install_orca.resolve_bot_home("retro", bots_root=tmp_path) is None
+
+
+@pytest.mark.parametrize("agent", ["antigravity", "codex"])
+def test_install_skills_non_claude_preserves_symlinks(tmp_path: Path, agent: str) -> None:
+    src_root = tmp_path / "src" / "code-review"
+    src_root.mkdir(parents=True)
+    (src_root / "SKILL.md").write_text("---\nname: code-review\n---\n")
+
+    home = tmp_path / "bot-home"
+    (home / "skills" / "stale").mkdir(parents=True)
+    (home / ".claude").mkdir(parents=True)
+    (home / ".claude" / "skills").symlink_to(home / "skills")
+
+    target = install_orca.install_skills(home, [src_root], agent=agent)
+    assert target == home / "skills"
+    assert (home / "skills" / "code-review" / "SKILL.md").is_file()
+    assert not (home / "skills" / "stale").exists()
+    assert (home / ".claude" / "skills").is_symlink()
+    assert (home / ".agents" / "skills").is_symlink()
+    assert (home / ".agents" / "skills" / "code-review" / "SKILL.md").is_file()

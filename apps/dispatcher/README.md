@@ -4,9 +4,10 @@ Manages the autonomous delivery bot team (`team/`).
 
 ## Orca Bot Team (`vyductan` — Active)
 
-The active `vyductan-tasks` loop runs inside Orca (`CoS`, `Dev`, `Review`, `Tester`, `Intake`, `Ops`), scheduled daily at `20:00` (`Asia/Ho_Chi_Minh`) with precheck (`triage -> dev/ship -> testing`):
+The active `vyductan-tasks` loop runs inside Orca (**Bộ A:** `CoS`, `Dev`, `Review`, `QA` [folder `tester`], `Retro`, `Intake`, `Ops`), scheduled daily at `20:00` (`Asia/Ho_Chi_Minh`) with precheck (`triage -> dev/ship -> testing`) plus on-demand `/hand-to-team` handoffs:
 
-- **Install & verify bots:** `PYTHONDONTWRITEBYTECODE=1 python3 team/orca/install-orca.py` (`--check` locally, `--check-souls` in CI) installs derived settings, hooks, skills, and `SOUL.md` into `~/.orca/bots/<bot>/`.
+- **Multi-engine roles:** `CoS` (Claude Opus 5.5 — `grilling` + orchestrator), `Dev` (Antigravity Gemini 4 Neon — TDD implementer, guarded by worktree `pre-push` hook + `vdt_gate.py`), `Review` (Codex — 2-axis `code-review` + `blast-radius` + `review-verdict.sh`), `QA` (Claude Opus 5.5 — Kiri Docker E2E + `tester-verdict.sh`), `Retro` (read-only Claude Opus 5.5 — post-ship audit + ranked proposals).
+- **Install & verify bots:** `PYTHONDONTWRITEBYTECODE=1 python3 team/orca/install-orca.py` (`--check` locally, `--check-souls` in CI) installs derived settings, hooks, skills (`.claude/skills` + multi-engine `skills/` & `.agents/skills`), and `SOUL.md` into `~/.orca/bots/<bot>/`.
 - **Team checks:** `pnpm test:dispatcher:team` (`team/bin/check-team.sh`) runs all Python tests under `team/bin/` & `team/orca/`, `install-orca.py --check`, and shell syntax checks (`zsh -n`/`bash -n`).
 - **Precheck & status:** `team/orca/bin/vdt-precheck.py <triage|dev|testing|all>` gates scheduled runs; `team/orca/bin/vdt-status.py [id8]` prints a read-only summary (schedule, latest `CoS` chat, verdict/countersign queues, `gate.log` tail, open `agent/*` PRs, worktree status).
 - **Delivery gate (`team/bin/vdt_gate.py`, `vdt-gate.sh`, `vdt-countersign.sh`):** enforces `Review` pass + `Tester` verdict (`pass`/`cannot`) + `CoS` countersign for modified existing tests, pushes `agent/<id8>`, watches the 5 GitHub Actions jobs + Vercel preview, squash-merges to `main`, and polls Vercel production ready.
