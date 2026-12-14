@@ -2,7 +2,12 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 TEAM = Path(__file__).resolve().parent.parent
 FRESH_WORKTREE = TEAM / "bin" / "fresh-worktree.sh"
@@ -39,3 +44,150 @@ def test_review_sandbox_denies_worktree_pnpm_store_write() -> None:
     cfg = json.loads(REVIEW_SETTINGS.read_text())
     deny_write = cfg["sandbox"]["filesystem"]["denyWrite"]
     assert "~/Developer/vyductan-agent/.pnpm-store" in deny_write
+
+
+@pytest.fixture
+def temp_worktree_env(tmp_path: Path) -> dict[str, Path]:
+    if shutil.which("zsh") is None:
+        pytest.skip("zsh not installed")
+
+    origin = tmp_path / "origin.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+    subprocess.run(["git", "-C", str(origin), "symbolic-ref", "HEAD", "refs/heads/main"], check=True)
+
+    main_repo = tmp_path / "vyductan.dev"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(main_repo)], check=True)
+    for k, v in (("user.email", "t@t.local"), ("user.name", "Test")):
+        subprocess.run(["git", "-C", str(main_repo), "config", k, v], check=True)
+
+    (main_repo / ".gitignore").write_text("node_modules/\n")
+    (main_repo / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n")
+    (main_repo / ".claude").mkdir()
+    settings_body = '{"ok": true}\n'
+    (main_repo / ".claude" / "settings.json").write_text(settings_body)
+    subprocess.run(["git", "-C", str(main_repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(main_repo), "commit", "-qm", "init"], check=True)
+    subprocess.run(["git", "-C", str(main_repo), "remote", "add", "origin", str(origin)], check=True)
+    subprocess.run(["git", "-C", str(main_repo), "push", "-q", "origin", "main"], check=True)
+
+    wt = tmp_path / "vyductan-agent"
+    subprocess.run(["git", "-C", str(main_repo), "worktree", "add", "-q", "--detach", str(wt), "origin/main"], check=True)
+    admin = main_repo / ".git" / "worktrees" / wt.name
+
+    template = tmp_path / "template.json"
+    template.write_text(settings_body)
+    orca_installed = tmp_path / "orca_installed.json"
+    orca_installed.write_text(settings_body)
+    orca_bot_json = tmp_path / "bot.json"
+    orca_bot_json.write_text('{"name": "Dev"}\n')
+
+    review_pnpm = tmp_path / "review_pnpm"
+    lock_sha = subprocess.run(
+        ["git", "-C", str(main_repo), "rev-parse", "HEAD:pnpm-lock.yaml"],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    nm = wt / "node_modules"
+    nm.mkdir()
+    (nm / f".dev-lock-{lock_sha}").write_text("")
+    (nm / ".modules.yaml").write_text(f'  "storeDir": "{review_pnpm}/store/v11",\n')
+
+    return {
+        "tmp_path": tmp_path,
+        "main_repo": main_repo,
+        "wt": wt,
+        "admin": admin,
+        "template": template,
+        "orca_installed": orca_installed,
+        "orca_bot_json": orca_bot_json,
+        "dev_run": tmp_path / "dev_run",
+        "review_pnpm": review_pnpm,
+    }
+
+
+def _run_fresh_worktree(env: dict[str, Path]) -> subprocess.CompletedProcess[str]:
+    tmp_path = env["tmp_path"]
+    fake_home = tmp_path / "home"
+    fake_home.mkdir(exist_ok=True)
+    user = os.environ.get("USER") or "runner"
+    git_bin = shutil.which("git") or "/usr/bin/git"
+    cmp_bin = shutil.which("cmp") or "/usr/bin/cmp"
+    awk_bin = shutil.which("awk") or "/usr/bin/awk"
+    grep_bin = shutil.which("grep") or "/usr/bin/grep"
+    mkdir_bin = shutil.which("mkdir") or "/bin/mkdir"
+    rm_bin = shutil.which("rm") or "/bin/rm"
+
+    src = FRESH_WORKTREE.read_text()
+    replacements = (
+        ("HOME=/Users/vyductan USER=vyductan", f"HOME={fake_home} USER={user}"),
+        ("WT=/Users/vyductan/Developer/vyductan-agent", f"WT={env['wt']}"),
+        (
+            "ADMIN=/Users/vyductan/Developer/vyductan/apps/vyductan.dev/.git/worktrees/vyductan-agent",
+            f"ADMIN={env['admin']}",
+        ),
+        (
+            "GIT_COMMON_DIR=/Users/vyductan/Developer/vyductan/apps/vyductan.dev/.git",
+            f"GIT_COMMON_DIR={env['main_repo'] / '.git'}",
+        ),
+        ("TEMPLATE=${0:A:h:h}/settings/dev.json", f"TEMPLATE={env['template']}"),
+        ("ORCA_TEMPLATE=${0:A:h:h}/orca/settings/dev.json", f"ORCA_TEMPLATE={env['template']}"),
+        ("ORCA_INSTALLED=/Users/vyductan/.orca/bots/dev/.claude/settings.json", f"ORCA_INSTALLED={env['orca_installed']}"),
+        ("/Users/vyductan/.orca/bots/dev/bot.json", str(env["orca_bot_json"])),
+        ("DEV_RUN=/Users/vyductan/.vyductan-team/dev", f"DEV_RUN={env['dev_run']}"),
+        ("REVIEW_PNPM=/Users/vyductan/.vyductan-team/review/pnpm", f"REVIEW_PNPM={env['review_pnpm']}"),
+        ("-c protocol.https.allow=always", "-c protocol.file.allow=always"),
+        ("/usr/bin/git", git_bin),
+        ("/usr/bin/cmp", cmp_bin),
+        ("/usr/bin/awk", awk_bin),
+        ("/usr/bin/grep", grep_bin),
+        ("/bin/mkdir", mkdir_bin),
+        ("/bin/rm", rm_bin),
+    )
+    for old, new in replacements:
+        src = src.replace(old, new)
+    script_copy = tmp_path / "fresh-worktree.sh"
+    script_copy.write_text(src)
+    return subprocess.run(
+        [shutil.which("zsh") or "/bin/zsh", "-f", str(script_copy)],
+        capture_output=True, text=True, check=False,
+    )
+
+
+def test_fresh_worktree_cleans_untracked_pnpm_store(temp_worktree_env: dict[str, Path]) -> None:
+    wt = temp_worktree_env["wt"]
+    stray_store = wt / ".pnpm-store" / "v11"
+    stray_store.mkdir(parents=True)
+    (stray_store / "index.db").write_text("stale")
+
+    res = _run_fresh_worktree(temp_worktree_env)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "removed untracked .pnpm-store left in worktree" in res.stdout
+    assert "ready: detached at" in res.stdout
+    assert not (wt / ".pnpm-store").exists()
+    st = subprocess.run(["git", "-C", str(wt), "status", "--porcelain"], capture_output=True, text=True, check=True)
+    assert st.stdout.strip() == ""
+
+
+def test_fresh_worktree_refuses_symlink_pnpm_store(temp_worktree_env: dict[str, Path]) -> None:
+    wt = temp_worktree_env["wt"]
+    target = temp_worktree_env["tmp_path"] / "keep-target"
+    target.mkdir()
+    (target / "keep.txt").write_text("safe")
+    symlink = wt / ".pnpm-store"
+    symlink.symlink_to(target)
+
+    res = _run_fresh_worktree(temp_worktree_env)
+    assert res.returncode == 3
+    assert "STOP: the worktree has uncommitted changes" in res.stdout
+    assert symlink.is_symlink()
+    assert (target / "keep.txt").read_text() == "safe"
+
+
+def test_fresh_worktree_refuses_other_untracked_files(temp_worktree_env: dict[str, Path]) -> None:
+    wt = temp_worktree_env["wt"]
+    stray = wt / "stray.txt"
+    stray.write_text("wip")
+
+    res = _run_fresh_worktree(temp_worktree_env)
+    assert res.returncode == 3
+    assert "STOP: the worktree has uncommitted changes" in res.stdout
+    assert stray.read_text() == "wip"

@@ -38,8 +38,10 @@ from pathlib import Path
 TEAM = Path(__file__).resolve().parent.parent
 ORCA = TEAM / "orca"
 HOME = Path.home()
+SOUL_HOME = "/Users/vyductan"
 BOTS = HOME / ".orca" / "bots"
 WT = "~/Developer/vyductan-agent"
+CLAUDE_SANDBOX_BOTS = frozenset({"cos", "tester", "retro", "ops"})
 OLD_HOME = {  # the bot's OMB folder: where its .mcp.json (token) lives
     "cos": HOME / ".atelier/openmausbot/workspaces/cos",
     "intake": HOME / ".atelier/openmausbot/workspaces/intake",
@@ -178,6 +180,15 @@ def resolve_bot_home(bot: str, bots_root: Path | None = None) -> Path | None:
     return None
 
 
+def sandbox_agent_warning(bot: str, agent: str) -> str | None:
+    if bot in CLAUDE_SANDBOX_BOTS and agent != "claude":
+        return (
+            f"WARNING: {bot} relies on .claude/settings.json sandbox "
+            f"(expected agent='claude', found {agent!r})"
+        )
+    return None
+
+
 def _sync_skills_dir(skills_dir: Path, src_skills: list[Path]) -> None:
     skills_dir.mkdir(parents=True, exist_ok=True)
     wanted_skill_names = {s.name for s in src_skills}
@@ -231,10 +242,10 @@ def adapt_soul(
 
     if bot in WORKERS:
         old_path = {
-            "dev": f"{HOME}/Developer/vyductan-agent",
-            "review": f"{HOME}/.vyductan-team/review",
-            "tester": f"{HOME}/.vyductan-team/tester",
-            "retro": f"{HOME}/.vyductan-team/retro",
+            "dev": f"{SOUL_HOME}/Developer/vyductan-agent",
+            "review": f"{SOUL_HOME}/.vyductan-team/review",
+            "tester": f"{SOUL_HOME}/.vyductan-team/tester",
+            "retro": f"{SOUL_HOME}/.vyductan-team/retro",
         }[bot]
         swap(f"`{old_path}/.claude/worker.md`", f"`{bot_dir}/.claude/worker.md`")
     if bot in WORKERS:
@@ -381,6 +392,9 @@ def main(check: bool, check_souls: bool = False) -> int:
             adapt_soul(bot, qa_bot_name=live_qa_name, has_retro=has_retro, bot_home=home)
         )
         print(f"installed {bot} ({agent}) -> {home}")
+        warn = sandbox_agent_warning(bot, agent)
+        if warn:
+            print(warn)
     return 0
 
 

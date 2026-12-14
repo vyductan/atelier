@@ -133,3 +133,23 @@ def test_install_skills_non_claude_preserves_symlinks(tmp_path: Path, agent: str
     assert (home / ".claude" / "skills").is_symlink()
     assert (home / ".agents" / "skills").is_symlink()
     assert (home / ".agents" / "skills" / "code-review" / "SKILL.md").is_file()
+
+
+def test_sandbox_agent_warning_flags_only_sandboxed_non_claude_bots() -> None:
+    for bot in ("cos", "tester", "retro", "ops"):
+        assert install_orca.sandbox_agent_warning(bot, "claude") is None
+        warn = install_orca.sandbox_agent_warning(bot, "antigravity")
+        assert warn is not None and "WARNING:" in warn and bot in warn
+    for bot in ("dev", "review", "intake"):
+        assert install_orca.sandbox_agent_warning(bot, "antigravity") is None
+        assert install_orca.sandbox_agent_warning(bot, "codex") is None
+
+
+def test_adapt_soul_succeeds_under_non_owner_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(install_orca, "HOME", tmp_path)
+    monkeypatch.setattr(install_orca, "BOTS", tmp_path / ".orca" / "bots")
+    for bot in install_orca.OLD_HOME:
+        adapted = install_orca.adapt_soul(bot)
+        assert adapted.strip()

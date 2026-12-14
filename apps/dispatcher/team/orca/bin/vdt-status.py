@@ -18,6 +18,9 @@ TZ_VN = dt.timezone(dt.timedelta(hours=7))
 COS_BOT_ID = "95cca24e-bf33-4816-95f4-3afd8d10d14a"
 GH_REPO = "vyductan/vyductan.dev"
 TEAM_STATE = Path.home() / ".vyductan-team"
+BOTS_DIR = Path.home() / ".orca" / "bots"
+TEAM_BOT_SLUGS = ("cos", "dev", "review", "tester", "retro", "ops", "intake")
+CLAUDE_SANDBOX_BOTS = frozenset({"cos", "tester", "retro", "ops"})
 DEV_WORKTREE = Path.home() / "Developer" / "vyductan-agent"
 ID8_RE = re.compile(r"^[0-9a-f]{8}$", re.IGNORECASE)
 
@@ -67,6 +70,30 @@ def format_cos_chat(chats: list[dict[str, Any]]) -> str:
     c = chats[0]
     snippet = truncate(c.get("lastSaid") or c.get("lastAsked"))
     return f"Latest CoS chat: {c.get('id', '')[:8]} ({c.get('title', '-')}) @ {fmt_ts(c.get('lastActivityAt'))}: {snippet}"
+
+
+def format_bots(bots_dir: Path = BOTS_DIR) -> str:
+    parts: list[str] = []
+    warns: list[str] = []
+    for slug in TEAM_BOT_SLUGS:
+        meta = bots_dir / slug / "bot.json"
+        if not meta.is_file() and slug == "tester":
+            meta = bots_dir / "qa" / "bot.json"
+        if not meta.is_file():
+            parts.append(f"{slug}(missing)")
+            continue
+        try:
+            data = json.loads(meta.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            parts.append(f"{slug}(invalid)")
+            continue
+        name = str(data.get("name") or slug).strip() or slug
+        agent = str(data.get("agent") or "?").strip() or "?"
+        parts.append(f"{name}({agent})")
+        if slug in CLAUDE_SANDBOX_BOTS and agent != "claude":
+            warns.append(f"{name} needs claude sandbox, got {agent}")
+    warn_suffix = f" [WARN: {'; '.join(warns)}]" if warns else ""
+    return f"Bots: {' '.join(parts)}{warn_suffix}"
 
 
 def format_queues(state_dir: Path = TEAM_STATE) -> list[str]:
@@ -124,6 +151,16 @@ def format_worktree(worktree: Path = DEV_WORKTREE, id8: str | None = None) -> st
         return f"Dev worktree: missing ({worktree})"
     rc, head, _ = run_cmd(["git", "-C", str(worktree), "branch", "--show-current"])
     cur = head if rc == 0 and head else "detached"
+    rc_st, st_out, _ = run_cmd(["git", "-C", str(worktree), "status", "--porcelain"])
+    if rc_st == 0:
+        dirty_lines = [ln.strip() for ln in st_out.splitlines() if ln.strip()]
+        if not dirty_lines:
+            dirty_str = "clean"
+        else:
+            sample = ", ".join(dirty_lines[:3]) + ("..." if len(dirty_lines) > 3 else "")
+            dirty_str = f"DIRTY ({len(dirty_lines)}: {sample})"
+    else:
+        dirty_str = "status-unknown"
     extra = ""
     if id8:
         br = f"agent/{id8}"
@@ -134,7 +171,7 @@ def format_worktree(worktree: Path = DEV_WORKTREE, id8: str | None = None) -> st
             extra = f" | {br}={sha[:9]} ({stale})"
         else:
             extra = f" | {br}=none"
-    return f"Dev worktree: {cur}{extra}"
+    return f"Dev worktree: {cur} | {dirty_str}{extra}"
 
 
 def collect_runtime_lines() -> list[str]:
@@ -170,8 +207,9 @@ def main(argv: list[str] | None = None) -> int:
     if rc_chat == 0:
         out.append(format_cos_chat((json.loads(chat_raw).get("result") or {}).get("chats") or []))
     else:
-        out.append(f"Latest CoS chat: unavailable ({chat_err or 'orca error'})")
+        out.append("Latest CoS chat: unavailable ({})".format(chat_err or "orca error"))
 
+    out.append(format_bots())
     out.extend(format_queues())
     out.extend(collect_runtime_lines())
 

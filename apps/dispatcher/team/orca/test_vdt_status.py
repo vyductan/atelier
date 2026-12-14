@@ -86,6 +86,8 @@ def test_format_pr_rollups_and_stale_worktree(tmp_path: Path, monkeypatch: pytes
         cmd = " ".join(args)
         if "branch --show-current" in cmd:
             return 0, "agent/b74b12bf", ""
+        if "status --porcelain" in cmd:
+            return 0, "", ""
         if "rev-parse --verify" in cmd:
             return 0, "a9bf6a39f000", ""
         if "merge-base --is-ancestor" in cmd:
@@ -94,7 +96,56 @@ def test_format_pr_rollups_and_stale_worktree(tmp_path: Path, monkeypatch: pytes
 
     monkeypatch.setattr(S, "run_cmd", fake_run)
     wt = S.format_worktree(tmp_path, id8="d12ad10a")
+    assert "| clean" in wt
     assert "agent/d12ad10a=a9bf6a39f (STALE: behind origin/main)" in wt
+
+
+def test_format_worktree_reports_dirty_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_run(args: list[str], timeout: int = 10):
+        cmd = " ".join(args)
+        if "branch --show-current" in cmd:
+            return 0, "HEAD", ""
+        if "status --porcelain" in cmd:
+            return 0, "?? .pnpm-store/\n M foo.ts", ""
+        return 1, "", ""
+
+    monkeypatch.setattr(S, "run_cmd", fake_run)
+    wt = S.format_worktree(tmp_path)
+    assert wt == "Dev worktree: HEAD | DIRTY (2: ?? .pnpm-store/, M foo.ts)"
+
+
+def test_format_bots_healthy_warning_and_missing(tmp_path: Path) -> None:
+    configs = {
+        "cos": {"name": "CoS", "agent": "claude"},
+        "dev": {"name": "Dev", "agent": "antigravity"},
+        "review": {"name": "Review", "agent": "claude"},
+        "qa": {"name": "QA", "agent": "claude"},
+        "retro": {"name": "Retro", "agent": "antigravity"},
+        "ops": {"name": "Ops", "agent": "claude"},
+    }
+    import json
+
+    for slug, payload in configs.items():
+        d = tmp_path / slug
+        d.mkdir()
+        (d / "bot.json").write_text(json.dumps(payload))
+
+    line = S.format_bots(tmp_path)
+    assert "CoS(claude)" in line
+    assert "Dev(antigravity)" in line
+    assert "QA(claude)" in line
+    assert "intake(missing)" in line
+    assert "[WARN: Retro needs claude sandbox, got antigravity]" in line
+
+    (tmp_path / "retro" / "bot.json").write_text('{"name": "Retro", "agent": "claude"}')
+    (tmp_path / "intake").mkdir()
+    (tmp_path / "intake" / "bot.json").write_text('{"name": "Intake", "agent": "antigravity"}')
+    clean_line = S.format_bots(tmp_path)
+    assert "[WARN:" not in clean_line
+    assert "Retro(claude)" in clean_line
+    assert "Intake(antigravity)" in clean_line
 
 
 def test_invalid_id8_returns_2() -> None:

@@ -79,6 +79,12 @@ jobs:
       - name: Dispatcher tests
         run: pnpm test:dispatcher
 
+      - name: Dispatcher team tests
+        run: |
+          if ! command -v zsh >/dev/null 2>&1; then sudo apt-get update -qq && sudo apt-get install -y -qq zsh; fi
+          if ! command -v uv >/dev/null 2>&1 && ! python3 -m pytest --version >/dev/null 2>&1; then python3 -m pip install --break-system-packages -q pytest || python3 -m pip install --user -q pytest; fi
+          apps/dispatcher/team/bin/check-team.sh --ci
+
   test-rust:
     runs-on: macos-latest
     steps:
