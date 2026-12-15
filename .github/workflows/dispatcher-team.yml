@@ -26,8 +26,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install pytest
-        run: pip install pytest
+      - name: Install pytest and ruff
+        run: pip install pytest ruff
 
       - name: Run dispatcher team checks
         run: apps/dispatcher/team/bin/check-team.sh --ci

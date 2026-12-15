@@ -173,5 +173,75 @@ def test_format_night_flags(tmp_path: Path) -> None:
     )
 
 
+def test_parse_runtime_procs_ignores_pytest_and_matches_real_scripts() -> None:
+    sample = "\n".join(
+        [
+            "11248 uv run --with pytest pytest -q team/bin/test_vdt_gate.py team/orca/test_vdt_status.py",
+            "11256 /Users/vyductan/.local/bin/pytest team/bin/test_e2e_stack.py",
+            "99900 python3 /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/orca/bin/vdt-status.py",
+            "101 /usr/bin/python3 /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt_gate.py",
+            "202 /bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh branch",
+        ]
+    )
+    assert S.parse_runtime_procs(sample) == ["101:vdt_gate.py", "202:e2e-stack.sh"]
+
+
+def test_read_latest_cos_report_picks_newest_non_empty_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+    import os
+
+    empty_dir = tmp_path / "empty"
+    empty_dir.mkdir()
+    assert S.read_latest_cos_report(empty_dir) == "Latest CoS report: none"
+
+    old_file = tmp_path / "old.jsonl"
+    old_file.write_text(
+        json.dumps(
+            {
+                "message": {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "Old report"}],
+                }
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    older_time = 1_700_000_000.0
+    os.utime(old_file, (older_time, older_time))
+
+    report_file = tmp_path / "report.jsonl"
+    report_file.write_text(
+        "\n".join(
+            [
+                "not-json",
+                json.dumps({"message": {"role": "assistant", "content": [{"type": "text", "text": "Intermediate"}]}}),
+                json.dumps({"message": {"role": "assistant", "content": [{"type": "text", "text": "Final CoS report"}]}}),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    mid_time = 1_700_000_100.0
+    os.utime(report_file, (mid_time, mid_time))
+
+    tools_only_file = tmp_path / "tools-only.jsonl"
+    tools_only_file.write_text(
+        json.dumps({"message": {"role": "assistant", "content": [{"type": "tool_use", "id": "1"}]}}) + "\n",
+        encoding="utf-8",
+    )
+    newest_time = 1_700_000_200.0
+    os.utime(tools_only_file, (newest_time, newest_time))
+
+    out = S.read_latest_cos_report(tmp_path)
+    assert out == "=== report.jsonl ===\nFinal CoS report"
+
+    monkeypatch.setattr(S, "COS_LOGS_DIR", tmp_path)
+    assert S.main(["--last-report"]) == 0
+    assert "Final CoS report" in capsys.readouterr().out
+
+
 def test_invalid_id8_returns_2() -> None:
     assert S.main(["not-hex-id"]) == 2

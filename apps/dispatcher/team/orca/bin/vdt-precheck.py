@@ -12,14 +12,27 @@ Exit codes:
 from __future__ import annotations
 
 import datetime as dt
+import importlib.util
 import json
-import os
 import re
 import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Callable
+
+
+def _load_vdt_night():
+    path = Path(__file__).resolve().parents[2] / "bin" / "vdt_night.py"
+    spec = importlib.util.spec_from_file_location("vdt_night", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_NIGHT = _load_vdt_night()
 
 MCP_CONFIG = Path.home() / ".orca" / "bots" / "cos" / ".mcp.json"
 NIGHT_DIR = Path.home() / ".local" / "state" / "vyductan-night"
@@ -191,9 +204,7 @@ MODES: dict[str, Callable[[Callable[[str, dict], dict]], bool]] = {
 
 
 def night_id_for(now: dt.datetime) -> str:
-    if now.hour < 12:
-        return (now.date() - dt.timedelta(days=1)).isoformat()
-    return now.date().isoformat()
+    return _NIGHT.night_id_for(now)
 
 
 def write_night_flag(
@@ -202,26 +213,14 @@ def write_night_flag(
     night_dir: Path | None = None,
     now: dt.datetime | None = None,
 ) -> None:
-    cur = now or dt.datetime.now().astimezone()
-    env_dir = os.environ.get("VDT_NIGHT_DIR", "").strip()
-    target_dir = night_dir or (Path(env_dir) if env_dir else NIGHT_DIR)
-    if target_dir.is_symlink() or (target_dir.exists() and not target_dir.is_dir()):
-        raise OSError(f"refused invalid night dir: {target_dir}")
-    target_dir.mkdir(parents=True, exist_ok=True)
-    os.chmod(target_dir, 0o700)
-    target = target_dir / "vyductan.json"
-    if target.is_symlink() or (target.exists() and not target.is_file()):
-        raise OSError(f"refused invalid flag path: {target}")
-    payload = {
-        "night": night_id_for(cur),
-        "done": done,
-        "at": cur.isoformat(timespec="seconds"),
-        "reason": reason,
-    }
-    tmp = target_dir / f"vyductan.json.tmp.{os.getpid()}"
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, target)
+    _NIGHT.write_flag(
+        "vyductan",
+        done=done,
+        reason=reason,
+        night_dir=night_dir,
+        now=now,
+        default_dir=NIGHT_DIR,
+    )
 
 
 def main(

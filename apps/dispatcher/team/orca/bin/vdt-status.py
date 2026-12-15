@@ -2,11 +2,12 @@
 """Read-only status summary for the vyductan Orca bot delivery pipeline.
 
 Usage:
-    /usr/bin/python3 .../team/orca/bin/vdt-status.py [id8]
+    /usr/bin/python3 .../team/orca/bin/vdt-status.py [--last-report | id8]
 """
 from __future__ import annotations
 
 import datetime as dt
+import importlib.util
 import json
 import re
 import subprocess
@@ -14,16 +15,31 @@ import sys
 from pathlib import Path
 from typing import Any
 
+
+def _load_vdt_night():
+    path = Path(__file__).resolve().parents[2] / "bin" / "vdt_night.py"
+    spec = importlib.util.spec_from_file_location("vdt_night", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_NIGHT = _load_vdt_night()
+
 TZ_VN = dt.timezone(dt.timedelta(hours=7))
 COS_BOT_ID = "95cca24e-bf33-4816-95f4-3afd8d10d14a"
 GH_REPO = "vyductan/vyductan.dev"
 TEAM_STATE = Path.home() / ".vyductan-team"
 NIGHT_DIR = Path.home() / ".local" / "state" / "vyductan-night"
 BOTS_DIR = Path.home() / ".orca" / "bots"
+COS_LOGS_DIR = Path.home() / ".claude" / "projects" / "-Users-vyductan--orca-bots-cos"
 TEAM_BOT_SLUGS = ("cos", "dev", "review", "tester", "retro", "ops", "intake")
 CLAUDE_SANDBOX_BOTS = frozenset({"cos", "tester", "retro", "ops"})
 DEV_WORKTREE = Path.home() / "Developer" / "vyductan-agent"
 ID8_RE = re.compile(r"^[0-9a-f]{8}$", re.IGNORECASE)
+RUNTIME_PROC_RE = re.compile(r"/team/bin/(vdt_gate\.py|vdt-gate\.sh|e2e-stack\.sh)(?:\s|$)")
 
 
 def fmt_ts(ms: int | float | None) -> str:
@@ -97,39 +113,11 @@ def format_bots(bots_dir: Path = BOTS_DIR) -> str:
     return f"Bots: {' '.join(parts)}{warn_suffix}"
 
 
-def _night_id_for(now: dt.datetime) -> str:
-    if now.hour < 12:
-        return (now.date() - dt.timedelta(days=1)).isoformat()
-    return now.date().isoformat()
-
-
-def _read_night_flag(path: Path, night: str) -> tuple[bool, str]:
-    if path.is_symlink():
-        return False, "symlink"
-    if not path.exists():
-        return False, "missing"
-    if not path.is_file():
-        return False, "not-file"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False, "invalid"
-    if not isinstance(data, dict):
-        return False, "invalid"
-    f_night = data.get("night")
-    if f_night != night:
-        return False, f"stale:{f_night}"
-    reason = str(data.get("reason") or "-")
-    if data.get("done") is True:
-        return True, reason
-    return False, reason
-
-
 def format_night_flags(night_dir: Path = NIGHT_DIR, now: dt.datetime | None = None) -> str:
     cur = now or dt.datetime.now(TZ_VN)
-    night = _night_id_for(cur)
-    v_ok, v_reason = _read_night_flag(night_dir / "vyductan.json", night)
-    b_ok, b_reason = _read_night_flag(night_dir / "bl3q.json", night)
+    night, (v_ok, v_reason), (b_ok, b_reason) = _NIGHT.read_pair(
+        night_dir=night_dir, now=cur, default_dir=NIGHT_DIR
+    )
     v_str = "true" if v_ok else "false"
     b_str = "true" if b_ok else "false"
     return f"Night flags ({night}): vyductan={v_str}({v_reason}) bl3q={b_str}({b_reason})"
@@ -213,24 +201,70 @@ def format_worktree(worktree: Path = DEV_WORKTREE, id8: str | None = None) -> st
     return f"Dev worktree: {cur} | {dirty_str}{extra}"
 
 
+def parse_runtime_procs(ps_out: str) -> list[str]:
+    pids: list[str] = []
+    for line in ps_out.splitlines():
+        if "vdt-status.py" in line:
+            continue
+        parts = line.strip().split(None, 1)
+        if len(parts) != 2:
+            continue
+        m = RUNTIME_PROC_RE.search(parts[1])
+        if m:
+            pids.append(f"{parts[0]}:{m.group(1)}")
+    return pids
+
+
 def collect_runtime_lines() -> list[str]:
     rc_ps, ps_out, _ = run_cmd(["ps", "-Ao", "pid=,command="])
-    pids = []
-    if rc_ps == 0:
-        for line in ps_out.splitlines():
-            if any(tok in line for tok in ("vdt_gate.py", "vdt-gate.sh", "e2e-stack.sh")) and "vdt-status.py" not in line:
-                parts = line.strip().split(None, 1)
-                if parts:
-                    pids.append(f"{parts[0]}:{Path(parts[1].split()[-1]).name}")
+    pids = parse_runtime_procs(ps_out) if rc_ps == 0 else []
     rc_lsof, lsof_out, _ = run_cmd(["lsof", "-ti", "tcp:3100,3111", "-sTCP:LISTEN"])
     ports = lsof_out.splitlines() if rc_lsof == 0 and lsof_out else []
     return [f"Runtime: procs={pids or ['-']} ports_3100_3111={ports or ['free']}"]
 
 
+def read_latest_cos_report(logs_dir: Path | None = None) -> str:
+    target_dir = COS_LOGS_DIR if logs_dir is None else logs_dir
+    if not target_dir.is_dir():
+        return "Latest CoS report: unavailable (no log dir)"
+    candidates = [p for p in target_dir.glob("*.jsonl") if not p.is_symlink() and p.is_file()]
+    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    for path in candidates:
+        last_text = ""
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            msg = obj.get("message")
+            if not isinstance(msg, dict) or msg.get("role") != "assistant":
+                continue
+            content = msg.get("content")
+            if not isinstance(content, list):
+                continue
+            for item in content:
+                if isinstance(item, dict) and item.get("type") == "text":
+                    text = str(item.get("text") or "").strip()
+                    if text:
+                        last_text = text
+        if last_text:
+            return f"=== {path.name} ===\n{last_text}"
+    return "Latest CoS report: none"
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
+    if args == ["--last-report"]:
+        print(read_latest_cos_report())
+        return 0
     if len(args) > 1 or (len(args) == 1 and not ID8_RE.match(args[0])):
-        print("usage: vdt-status.py [8-char-hex-task-id]", file=sys.stderr)
+        print("usage: vdt-status.py [--last-report | 8-char-hex-task-id]", file=sys.stderr)
         return 2
     id8 = args[0].lower() if args else None
 

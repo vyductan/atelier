@@ -39,10 +39,10 @@ def test_parse_mcp_reply_supports_json_and_sse() -> None:
     json_body = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "{\"tasks\": [1]}"}]}})
     assert P.parse_mcp_reply("application/json", json_body, 1) == {"tasks": [1]}
 
-    sse_body = (
-        "event: message\n"
-        f"data: {json.dumps({'jsonrpc': '2.0', 'id': 2, 'result': {'content': [{'type': 'text', 'text': '{\"ok\": true}'}]}})}\n\n"
+    sse_payload = json.dumps(
+        {"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": '{"ok": true}'}]}}
     )
+    sse_body = f"event: message\ndata: {sse_payload}\n\n"
     assert P.parse_mcp_reply("text/event-stream", sse_body, 2) == {"ok": True}
 
 

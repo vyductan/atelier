@@ -29,6 +29,18 @@ fi
 
 cd "$DISPATCHER_DIR"
 
+RUFF_ARGS=(check --isolated --select E,F --ignore E501 --target-version py39 "$TEAM_DIR/bin" "$TEAM_DIR/orca")
+if command -v ruff >/dev/null 2>&1; then
+  ruff "${RUFF_ARGS[@]}"
+elif command -v uv >/dev/null 2>&1; then
+  uv run --with ruff ruff "${RUFF_ARGS[@]}"
+elif python3 -m ruff --version >/dev/null 2>&1; then
+  python3 -m ruff "${RUFF_ARGS[@]}"
+else
+  echo "ruff is required to lint dispatcher team Python files" >&2
+  exit 1
+fi
+
 if command -v uv >/dev/null 2>&1; then
   uv run --with pytest pytest -q -o cache_dir=/tmp/vdt-team-pytest-cache "${PYTEST_FILES[@]}"
 else
