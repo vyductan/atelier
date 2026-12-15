@@ -16,6 +16,7 @@ HOOK = Path(__file__).parent / "hooks" / "cos-bash-gate.py"
 spec = importlib.util.spec_from_file_location("gate", HOOK)
 assert spec and spec.loader
 gate = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = gate
 spec.loader.exec_module(gate)
 
 SEND = "orca orchestration send --to bot:Dev --type handoff --chat new --subject \"Task 0690532a\" --body-file - <<'BRIEF'"

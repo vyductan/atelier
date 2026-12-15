@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import sys
 
 import pytest
 
@@ -10,6 +11,7 @@ PATH = Path(__file__).resolve().parent / "install-orca.py"
 SPEC = importlib.util.spec_from_file_location("install_orca", PATH)
 assert SPEC and SPEC.loader
 install_orca = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = install_orca
 SPEC.loader.exec_module(install_orca)
 
 
@@ -156,3 +158,145 @@ def test_adapt_soul_succeeds_under_non_owner_home(
     for bot in install_orca.OLD_HOME:
         adapted = install_orca.adapt_soul(bot)
         assert adapted.strip()
+
+
+def test_retro_collects_workspace_skills_and_enables_model_invocation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws_skills = tmp_path / "Developer" / "vyductan" / ".agents" / "skills"
+    retro_src = ws_skills / "retro"
+    wfa_src = ws_skills / "writing-for-agents"
+    retro_src.mkdir(parents=True)
+    wfa_src.mkdir(parents=True)
+    retro_content = (
+        "---\n"
+        'name: retro\n'
+        'description: "Conduct a retrospective on a coding session."\n'
+        "disable-model-invocation: true\n"
+        "---\n\nBody.\n"
+    )
+    (retro_src / "SKILL.md").write_text(retro_content)
+    (wfa_src / "SKILL.md").write_text("---\nname: writing-for-agents\n---\n\nGuide.\n")
+
+    monkeypatch.setattr(install_orca, "HOME", tmp_path)
+    collected = install_orca.collect_bot_skills("retro")
+    assert [p.name for p in collected] == ["retro", "writing-for-agents"]
+
+    bot_home = tmp_path / ".orca" / "bots" / "retro"
+    target = install_orca.install_skills(
+        bot_home, collected, agent="claude", enable_model_invocation=True
+    )
+    installed_retro_md = (target / "retro" / "SKILL.md").read_text()
+    assert "disable-model-invocation" not in installed_retro_md
+    assert 'name: retro\n' in installed_retro_md
+    assert "\nBody.\n" in installed_retro_md
+    # Source workspace file stays completely untouched.
+    assert "disable-model-invocation: true" in (retro_src / "SKILL.md").read_text()
+
+
+def test_retro_settings_allow_session_logs_and_guard_secrets() -> None:
+    cfg = install_orca.build_settings("retro", [])
+    deny = cfg["permissions"]["deny"]
+    fs = cfg["sandbox"]["filesystem"]
+
+    for denied_read in (
+        "Read(~/.claude/**)",
+        "Read(~/Library/**)",
+        "Read(~/.codex/**)",
+        "Read(~/.gemini/**)",
+    ):
+        assert denied_read in deny
+
+    for denied_sbx in (
+        "~/Library/Application Support/orca/orca-runtime.json",
+        "~/.codex",
+        "~/.gemini",
+    ):
+        assert denied_sbx in fs["denyRead"]
+
+    for allowed in (
+        "~/Developer/vyductan/.agents/skills",
+        "~/.claude/projects/-Users-vyductan--orca-bots-cos",
+        "~/Library/Application Support/orca/agy-sessions",
+        "~/.codex/sessions",
+    ):
+        assert allowed in fs["allowRead"]
+
+
+def test_retro_and_cos_souls_reference_retro_skill_and_sessions() -> None:
+    retro_soul = install_orca.adapt_soul("retro")
+    assert "retro-audit" not in retro_soul
+    assert "`retro`" in retro_soul
+    assert "vdt-retro-sessions.py" in retro_soul
+
+    cos_soul = install_orca.adapt_soul("cos")
+    assert "sessions:" in cos_soul
+
+
+def test_retro_allow_read_matches_vdt_retro_sessions_claude_project_roles() -> None:
+    retro_sessions_path = Path(__file__).resolve().parent / "bin" / "vdt-retro-sessions.py"
+    spec = importlib.util.spec_from_file_location("vdt_retro_sessions_sync", retro_sessions_path)
+    assert spec and spec.loader
+    vrs = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = vrs
+    spec.loader.exec_module(vrs)
+
+    cfg = install_orca.build_settings("retro", [])
+    allow_read = set(cfg["sandbox"]["filesystem"]["allowRead"])
+
+    expected_subdirs = {subdir for subdir, _role in vrs.CLAUDE_PROJECT_ROLES}
+    assert "-Users-vyductan--orca-bots-retro" not in expected_subdirs
+    for subdir in expected_subdirs:
+        assert f"~/.claude/projects/{subdir}" in allow_read
+
+    assert "~/Library/Application Support/orca/agy-sessions" in allow_read
+    assert "~/.codex/sessions" in allow_read
+
+    prefix = "~/.claude/projects/"
+    configured_subdirs = {p[len(prefix):] for p in allow_read if p.startswith(prefix)}
+    assert configured_subdirs == expected_subdirs
+
+
+def test_check_workspace_skills_drift_detects_missing_or_stale(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws_skills = tmp_path / "Developer" / "vyductan" / ".agents" / "skills"
+    retro_src = ws_skills / "retro"
+    wfa_src = ws_skills / "writing-for-agents"
+    retro_src.mkdir(parents=True)
+    wfa_src.mkdir(parents=True)
+    retro_raw = (
+        "---\n"
+        'name: retro\n'
+        'description: "Retro."\n'
+        "disable-model-invocation: true\n"
+        "---\n\nBody v1.\n"
+    )
+    (retro_src / "SKILL.md").write_text(retro_raw)
+    (wfa_src / "SKILL.md").write_text("---\nname: writing-for-agents\n---\n\nGuide.\n")
+
+    bots_root = tmp_path / ".orca" / "bots"
+    retro_bot = bots_root / "retro"
+    retro_bot.mkdir(parents=True)
+    (retro_bot / "bot.json").write_text('{"name": "Retro", "agent": "claude"}')
+
+    monkeypatch.setattr(install_orca, "HOME", tmp_path)
+    collected = install_orca.collect_bot_skills("retro")
+    install_orca.install_skills(retro_bot, collected, agent="claude", enable_model_invocation=True)
+
+    # Synced copy (with disable-model-invocation stripped) -> no warnings
+    assert install_orca.check_workspace_skills_drift(bots_root=bots_root) == []
+
+    # Updating workspace SKILL.md without re-running install-orca.py -> drift warning
+    (retro_src / "SKILL.md").write_text(retro_raw.replace("Body v1.", "Body v2."))
+    warnings = install_orca.check_workspace_skills_drift(bots_root=bots_root)
+    assert len(warnings) == 1
+    assert "retro" in warnings[0] and "install-orca.py" in warnings[0]
+
+    # Syncing copy but leaving disable-model-invocation: true in installed copy -> drift warning
+    (retro_bot / ".claude" / "skills" / "retro" / "SKILL.md").write_text(
+        retro_raw.replace("Body v1.", "Body v2.")
+    )
+    warnings_raw = install_orca.check_workspace_skills_drift(bots_root=bots_root)
+    assert len(warnings_raw) == 1
+    assert "retro" in warnings_raw[0] and "install-orca.py" in warnings_raw[0]

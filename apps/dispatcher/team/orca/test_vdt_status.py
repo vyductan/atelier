@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import importlib.util
 from pathlib import Path
+import sys
 
 import pytest
 
@@ -11,6 +12,7 @@ PATH = Path(__file__).parent / "bin" / "vdt-status.py"
 SPEC = importlib.util.spec_from_file_location("vdt_status", PATH)
 assert SPEC and SPEC.loader
 S = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = S
 SPEC.loader.exec_module(S)
 
 

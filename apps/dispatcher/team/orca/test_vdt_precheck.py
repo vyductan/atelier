@@ -5,6 +5,7 @@ import datetime as dt
 import importlib.util
 import json
 from pathlib import Path
+import sys
 
 import pytest
 
@@ -12,6 +13,7 @@ PATH = Path(__file__).parent / "bin" / "vdt-precheck.py"
 spec = importlib.util.spec_from_file_location("vdt_precheck", PATH)
 assert spec and spec.loader
 P = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = P
 spec.loader.exec_module(P)
 
 

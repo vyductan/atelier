@@ -52,6 +52,9 @@ OLD_HOME = {  # the bot's OMB folder: where its .mcp.json (token) lives
     "retro": HOME / ".vyductan-team/retro",
 }
 WORKERS = ("dev", "review", "tester", "retro")  # bots that read the shared worker.md
+WORKSPACE_BOT_SKILLS: dict[str, tuple[str, ...]] = {
+    "retro": ("retro", "writing-for-agents"),
+}
 USER_MCP_DENY = ("mcp__codegraph", "mcp__supabase-eval")
 # Holds the Orca runtime's authToken (full control of Orca, agents with no sandbox included).
 RUNTIME_READ_DENY = "Read(~/Library/Application Support/orca/orca-runtime.json)"
@@ -189,7 +192,66 @@ def sandbox_agent_warning(bot: str, agent: str) -> str | None:
     return None
 
 
-def _sync_skills_dir(skills_dir: Path, src_skills: list[Path]) -> None:
+def collect_bot_skills(bot: str) -> list[Path]:
+    src_skills = sorted((TEAM / "skills" / bot).glob("*/")) if (TEAM / "skills" / bot).is_dir() else []
+    workspace_skills_dir = HOME / "Developer" / "vyductan" / ".agents" / "skills"
+    for name in WORKSPACE_BOT_SKILLS.get(bot, ()):
+        skill_dir = workspace_skills_dir / name
+        if not skill_dir.is_dir():
+            sys.exit(f"missing workspace skill for {bot}: {skill_dir}")
+        src_skills.append(skill_dir)
+    return src_skills
+
+
+def _strip_disable_model_invocation(text: str) -> str:
+    m = re.match(r"^(---\r?\n)(.*?)(\r?\n---(?:\r?\n|\Z))(.*)$", text, flags=re.DOTALL)
+    if not m:
+        return text
+    opener, frontmatter, closer, rest = m.groups()
+    filtered = [
+        line
+        for line in frontmatter.splitlines()
+        if not re.match(r"^\s*disable-model-invocation\s*:\s*true\s*$", line)
+    ]
+    return opener + "\n".join(filtered) + closer + rest
+
+
+def _enable_model_invocation(skill_dir: Path) -> None:
+    skill_md = skill_dir / "SKILL.md"
+    if not skill_md.is_file():
+        return
+    text = skill_md.read_text()
+    new_text = _strip_disable_model_invocation(text)
+    if new_text != text:
+        skill_md.write_text(new_text)
+
+
+def check_workspace_skills_drift(bots_root: Path | None = None) -> list[str]:
+    ws_root = HOME / "Developer" / "vyductan" / ".agents" / "skills"
+    if not ws_root.is_dir():
+        return []
+    warnings: list[str] = []
+    for bot, skill_names in WORKSPACE_BOT_SKILLS.items():
+        home = resolve_bot_home(bot, bots_root=bots_root)
+        if home is None:
+            continue
+        skills_dir = home / "skills" if (home / "skills").is_dir() else home / ".claude" / "skills"
+        for name in skill_names:
+            src_md = ws_root / name / "SKILL.md"
+            if not src_md.is_file():
+                continue
+            dst_md = skills_dir / name / "SKILL.md"
+            expected = _strip_disable_model_invocation(src_md.read_text())
+            if not dst_md.is_file() or dst_md.read_text() != expected:
+                warnings.append(
+                    f"WARNING: {bot} installed skill {name!r} is out of sync with {src_md} (run install-orca.py)"
+                )
+    return warnings
+
+
+def _sync_skills_dir(
+    skills_dir: Path, src_skills: list[Path], *, enable_model_invocation: bool = False
+) -> None:
     skills_dir.mkdir(parents=True, exist_ok=True)
     wanted_skill_names = {s.name for s in src_skills}
     for existing in skills_dir.iterdir():
@@ -205,22 +267,36 @@ def _sync_skills_dir(skills_dir: Path, src_skills: list[Path]) -> None:
         elif dest.exists() or dest.is_symlink():
             dest.unlink(missing_ok=True)
         shutil.copytree(skill, dest)
+        if enable_model_invocation:
+            _enable_model_invocation(dest)
 
 
-def install_skills(home: Path, src_skills: list[Path], agent: str) -> Path:
+def install_skills(
+    home: Path,
+    src_skills: list[Path],
+    agent: str,
+    *,
+    enable_model_invocation: bool = False,
+) -> Path:
     claude_skills = home / ".claude" / "skills"
     root_skills = home / "skills"
     if root_skills.is_dir() or claude_skills.is_symlink() or agent != "claude":
-        _sync_skills_dir(root_skills, src_skills)
+        _sync_skills_dir(
+            root_skills, src_skills, enable_model_invocation=enable_model_invocation
+        )
         agents_dir = home / ".agents"
         agents_dir.mkdir(exist_ok=True)
         agents_skills = agents_dir / "skills"
         if not agents_skills.exists() and not agents_skills.is_symlink():
             agents_skills.symlink_to(root_skills)
         if claude_skills.is_dir() and not claude_skills.is_symlink():
-            _sync_skills_dir(claude_skills, src_skills)
+            _sync_skills_dir(
+                claude_skills, src_skills, enable_model_invocation=enable_model_invocation
+            )
         return root_skills
-    _sync_skills_dir(claude_skills, src_skills)
+    _sync_skills_dir(
+        claude_skills, src_skills, enable_model_invocation=enable_model_invocation
+    )
     return claude_skills
 
 
@@ -339,6 +415,8 @@ def main(check: bool, check_souls: bool = False) -> int:
             return 1
         print("up to date")
         print(f"souls ok ({len(OLD_HOME)} bots)")
+        for warn in check_workspace_skills_drift():
+            print(warn)
         return 0
     for worker in WORKERS:
         outbox_dir = HOME / ".vyductan-team" / worker / "outbox"
@@ -363,8 +441,13 @@ def main(check: bool, check_souls: bool = False) -> int:
         shutil.copyfile(out / f"{bot}.json", claude / "settings.json")
         if bot in WORKERS:
             shutil.copyfile(TEAM / "worker.md", claude / "worker.md")
-        src_skills = sorted((TEAM / "skills" / bot).glob("*/")) if (TEAM / "skills" / bot).is_dir() else []
-        install_skills(home, src_skills, agent)
+        src_skills = collect_bot_skills(bot)
+        install_skills(
+            home,
+            src_skills,
+            agent,
+            enable_model_invocation=bot in WORKSPACE_BOT_SKILLS,
+        )
         if bot == "dev":
             wt = Path(WT).expanduser()
             if wt.is_dir():
