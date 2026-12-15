@@ -18,6 +18,7 @@ TZ_VN = dt.timezone(dt.timedelta(hours=7))
 COS_BOT_ID = "95cca24e-bf33-4816-95f4-3afd8d10d14a"
 GH_REPO = "vyductan/vyductan.dev"
 TEAM_STATE = Path.home() / ".vyductan-team"
+NIGHT_DIR = Path.home() / ".local" / "state" / "vyductan-night"
 BOTS_DIR = Path.home() / ".orca" / "bots"
 TEAM_BOT_SLUGS = ("cos", "dev", "review", "tester", "retro", "ops", "intake")
 CLAUDE_SANDBOX_BOTS = frozenset({"cos", "tester", "retro", "ops"})
@@ -94,6 +95,44 @@ def format_bots(bots_dir: Path = BOTS_DIR) -> str:
             warns.append(f"{name} needs claude sandbox, got {agent}")
     warn_suffix = f" [WARN: {'; '.join(warns)}]" if warns else ""
     return f"Bots: {' '.join(parts)}{warn_suffix}"
+
+
+def _night_id_for(now: dt.datetime) -> str:
+    if now.hour < 12:
+        return (now.date() - dt.timedelta(days=1)).isoformat()
+    return now.date().isoformat()
+
+
+def _read_night_flag(path: Path, night: str) -> tuple[bool, str]:
+    if path.is_symlink():
+        return False, "symlink"
+    if not path.exists():
+        return False, "missing"
+    if not path.is_file():
+        return False, "not-file"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False, "invalid"
+    if not isinstance(data, dict):
+        return False, "invalid"
+    f_night = data.get("night")
+    if f_night != night:
+        return False, f"stale:{f_night}"
+    reason = str(data.get("reason") or "-")
+    if data.get("done") is True:
+        return True, reason
+    return False, reason
+
+
+def format_night_flags(night_dir: Path = NIGHT_DIR, now: dt.datetime | None = None) -> str:
+    cur = now or dt.datetime.now(TZ_VN)
+    night = _night_id_for(cur)
+    v_ok, v_reason = _read_night_flag(night_dir / "vyductan.json", night)
+    b_ok, b_reason = _read_night_flag(night_dir / "bl3q.json", night)
+    v_str = "true" if v_ok else "false"
+    b_str = "true" if b_ok else "false"
+    return f"Night flags ({night}): vyductan={v_str}({v_reason}) bl3q={b_str}({b_reason})"
 
 
 def format_queues(state_dir: Path = TEAM_STATE) -> list[str]:
@@ -210,6 +249,7 @@ def main(argv: list[str] | None = None) -> int:
         out.append("Latest CoS chat: unavailable ({})".format(chat_err or "orca error"))
 
     out.append(format_bots())
+    out.append(format_night_flags())
     out.extend(format_queues())
     out.extend(collect_runtime_lines())
 

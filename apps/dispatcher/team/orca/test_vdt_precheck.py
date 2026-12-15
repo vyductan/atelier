@@ -1,6 +1,7 @@
 """Unit tests for vdt-precheck.py (no network, no real MCP tokens)."""
 from __future__ import annotations
 
+import datetime as dt
 import importlib.util
 import json
 from pathlib import Path
@@ -154,3 +155,38 @@ def test_all_mode_detects_any_of_triage_dev_or_testing() -> None:
         testing=[{"id": "s1", "type_code": "feat", "markers": []}],
     )
     assert P.has_any_work(c_testing) is True
+
+
+def test_main_writes_night_flag_only_for_evening_all_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(P, "load_mcp_server", lambda _cfg: ("https://example.invalid", {}))
+
+    night_dir = tmp_path / "night"
+    evening = dt.datetime(2026, 12, 14, 20, 0, tzinfo=dt.timezone(dt.timedelta(hours=7)))
+    daytime = dt.datetime(2026, 12, 14, 14, 0, tzinfo=dt.timezone(dt.timedelta(hours=7)))
+
+    c_ready, _ = fake_caller(todo=[{"id": "d1", "type_code": "feat", "markers": ["Bot: Dev"]}])
+    monkeypatch.setattr(P, "make_caller", lambda _u, _h: c_ready)
+    assert P.main(["all"], night_dir=night_dir, now=evening) == 0
+    flag_ready = json.loads((night_dir / "vyductan.json").read_text(encoding="utf-8"))
+    assert flag_ready["night"] == "2026-12-14"
+    assert flag_ready["done"] is False
+    assert flag_ready["reason"] == "precheck-ready"
+
+    c_empty, _ = fake_caller()
+    monkeypatch.setattr(P, "make_caller", lambda _u, _h: c_empty)
+    assert P.main(["all"], night_dir=night_dir, now=evening) == 1
+    flag_empty = json.loads((night_dir / "vyductan.json").read_text(encoding="utf-8"))
+    assert flag_empty["night"] == "2026-12-14"
+    assert flag_empty["done"] is True
+    assert flag_empty["reason"] == "precheck-no-work"
+
+    day_dir = tmp_path / "day-night"
+    monkeypatch.setattr(P, "make_caller", lambda _u, _h: c_ready)
+    assert P.main(["all"], night_dir=day_dir, now=daytime) == 0
+    assert not day_dir.exists()
+
+    dev_dir = tmp_path / "dev-night"
+    assert P.main(["dev"], night_dir=dev_dir, now=evening) == 0
+    assert not dev_dir.exists()

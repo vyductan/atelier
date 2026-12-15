@@ -269,7 +269,7 @@ def adapt_soul(
     if bot == "cos":
         swap(
             "- You never edit files or run shell commands. Your working folder blocks both.",
-            "- You never edit files. Your shell runs only `orca orchestration ...`, `vdt-gate.sh`, and `vdt-countersign.sh` below; a hook refuses anything else.",
+            "- You never edit files. Your shell runs only `orca orchestration ...`, `vdt-gate.sh`, `vdt-countersign.sh`, and `vdt-night.sh` below; a hook refuses anything else.",
         )
         swap(text[text.index("- **The same bot more than once"):text.index("## Handing work to Dev")], HANDOFF)
         swap(" Every `coordinate_bots` call passes `in_my_folder: false`.", "")
@@ -306,6 +306,10 @@ HANDOFF = """- You run in Orca. Your Bash is limited by `cos-bash-gate.py` to th
     `/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-gate.sh`
   - Countersign legitimate existing-test updates only after verifying Review's findings:
     `/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-countersign.sh agent/<8 hex> <40-char sha> "<ascii reason>"`
+  - Check `02:00` night cutoff (before each new task in scheduled 20:00 runs):
+    `/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-night.sh check`
+  - Mark tonight's `vyductan` night flag done (mandatory at the end of every scheduled 20:00 run):
+    `/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-night.sh done`
 
 """
 

@@ -45,7 +45,7 @@ On `REWORK` (Review fail, Tester fail, CI fail, or rebase conflict):
 
 ## Report format
 
-Start your report (after `worker.md` headings or right under `Result`) with **exact first word `ready` or `stuck`**, then:
+Start your report (after `worker.md` headings or right under `Result`) with **exact first word `ready`, `stuck`, or `env`** (use `env` ONLY when `fresh-worktree.sh` prints `STOP:` or the worktree/toolchain environment is broken before touching the task), then:
 - **Plan**: brief intent & approach
 - **Decision log**: path `~/Developer/vyductan-agent/.audit/agent__<id8>.tsv` + notable rows (`premise`, edited tests, failed turns)
 - **Blockers** (only if any)

@@ -24,6 +24,7 @@ VDT_COUNTERSIGN = (
     "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-countersign.sh "
     'agent/0123abcd 0123456789abcdef0123456789abcdef01234567 "old test asserted buggy behavior"'
 )
+VDT_NIGHT = "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-night.sh"
 
 
 @pytest.mark.parametrize("command", [
@@ -32,6 +33,8 @@ VDT_COUNTERSIGN = (
     "orca orchestration inbox",
     VDT_GATE,
     VDT_COUNTERSIGN,
+    VDT_NIGHT + " check",
+    VDT_NIGHT + " done",
     SEND + "\nNEW task 0690532a\nBody with $HOME, `ticks`; && | > < (parens) \"quotes' and \\ stays literal\nBRIEF",
     SEND.replace("bot:Dev", "bot:Review").replace("handoff", "question") + "\nx\nBRIEF",
     SEND.replace("bot:Dev", "bot:Tester").replace("Task 0690532a", "Test branch 0690532a") + "\nx\nBRIEF",
@@ -62,6 +65,11 @@ def test_allowed(command: str) -> None:
     VDT_COUNTERSIGN.replace("old test asserted buggy behavior", 'a"; rm -rf ~ #'),
     VDT_COUNTERSIGN.replace("old test asserted buggy behavior", "abc"),  # < 5 chars
     VDT_COUNTERSIGN + " && id",
+    VDT_NIGHT + " status",
+    VDT_NIGHT + " done; id",
+    VDT_NIGHT + " done --extra",
+    VDT_NIGHT,
+    "VDT_NIGHT_DIR=/tmp " + VDT_NIGHT + " done",
     SEND.replace("'BRIEF'", "BRIEF") + "\nx\nBRIEF",
     SEND + "\nx\nBRIEF\nrm -rf ~",
     SEND + "\nx",

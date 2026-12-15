@@ -1,6 +1,7 @@
 """Unit tests for vdt-status.py (no network or live subprocesses)."""
 from __future__ import annotations
 
+import datetime as dt
 import importlib.util
 from pathlib import Path
 
@@ -146,6 +147,30 @@ def test_format_bots_healthy_warning_and_missing(tmp_path: Path) -> None:
     assert "[WARN:" not in clean_line
     assert "Retro(claude)" in clean_line
     assert "Intake(antigravity)" in clean_line
+
+
+def test_format_night_flags(tmp_path: Path) -> None:
+    import json
+
+    tz = dt.timezone(dt.timedelta(hours=7))
+    now_late = dt.datetime(2026, 12, 15, 1, 30, tzinfo=tz)
+    assert (
+        S.format_night_flags(tmp_path, now=now_late)
+        == "Night flags (2026-12-14): vyductan=false(missing) bl3q=false(missing)"
+    )
+
+    (tmp_path / "vyductan.json").write_text(
+        json.dumps({"night": "2026-12-14", "done": True, "reason": "cos-done"}),
+        encoding="utf-8",
+    )
+    (tmp_path / "bl3q.json").write_text(
+        json.dumps({"night": "2026-12-13", "done": True, "reason": "bl3q-quiet"}),
+        encoding="utf-8",
+    )
+    assert (
+        S.format_night_flags(tmp_path, now=now_late)
+        == "Night flags (2026-12-14): vyductan=true(cos-done) bl3q=false(stale:2026-12-13)"
+    )
 
 
 def test_invalid_id8_returns_2() -> None:

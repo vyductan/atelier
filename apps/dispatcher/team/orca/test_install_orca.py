@@ -83,7 +83,10 @@ def test_adapt_soul_all_bots() -> None:
     for bot in install_orca.OLD_HOME:
         adapted = install_orca.adapt_soul(bot)
         assert adapted.strip()
-    assert "coordinate_bots" not in install_orca.adapt_soul("cos")
+    cos_soul = install_orca.adapt_soul("cos")
+    assert "coordinate_bots" not in cos_soul
+    assert "vdt-night.sh check" in cos_soul
+    assert "vdt-night.sh done" in cos_soul
 
 
 def test_build_settings_all_bots() -> None:

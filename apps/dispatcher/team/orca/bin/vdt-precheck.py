@@ -11,7 +11,9 @@ Exit codes:
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
+import os
 import re
 import sys
 import urllib.error
@@ -20,6 +22,7 @@ from pathlib import Path
 from typing import Callable
 
 MCP_CONFIG = Path.home() / ".orca" / "bots" / "cos" / ".mcp.json"
+NIGHT_DIR = Path.home() / ".local" / "state" / "vyductan-night"
 PROJECT_SLUG = "vyductan"
 CONTAINERS = frozenset({"workspace", "module", "feature"})
 BOT_RE = re.compile(r"^Bot:\s*(.+?)\s*$")
@@ -187,7 +190,46 @@ MODES: dict[str, Callable[[Callable[[str, dict], dict]], bool]] = {
 }
 
 
-def main(argv: list[str] | None = None, config_path: Path = MCP_CONFIG) -> int:
+def night_id_for(now: dt.datetime) -> str:
+    if now.hour < 12:
+        return (now.date() - dt.timedelta(days=1)).isoformat()
+    return now.date().isoformat()
+
+
+def write_night_flag(
+    done: bool,
+    reason: str,
+    night_dir: Path | None = None,
+    now: dt.datetime | None = None,
+) -> None:
+    cur = now or dt.datetime.now().astimezone()
+    env_dir = os.environ.get("VDT_NIGHT_DIR", "").strip()
+    target_dir = night_dir or (Path(env_dir) if env_dir else NIGHT_DIR)
+    if target_dir.is_symlink() or (target_dir.exists() and not target_dir.is_dir()):
+        raise OSError(f"refused invalid night dir: {target_dir}")
+    target_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(target_dir, 0o700)
+    target = target_dir / "vyductan.json"
+    if target.is_symlink() or (target.exists() and not target.is_file()):
+        raise OSError(f"refused invalid flag path: {target}")
+    payload = {
+        "night": night_id_for(cur),
+        "done": done,
+        "at": cur.isoformat(timespec="seconds"),
+        "reason": reason,
+    }
+    tmp = target_dir / f"vyductan.json.tmp.{os.getpid()}"
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, target)
+
+
+def main(
+    argv: list[str] | None = None,
+    config_path: Path = MCP_CONFIG,
+    night_dir: Path | None = None,
+    now: dt.datetime | None = None,
+) -> int:
     args = sys.argv[1:] if argv is None else argv
     if len(args) != 1 or args[0] not in MODES:
         print("usage: vdt-precheck.py <triage|dev|testing|all>", file=sys.stderr)
@@ -195,7 +237,20 @@ def main(argv: list[str] | None = None, config_path: Path = MCP_CONFIG) -> int:
     try:
         url, headers = load_mcp_server(config_path)
         call = make_caller(url, headers)
-        return 0 if MODES[args[0]](call) else 1
+        ready = MODES[args[0]](call)
+        if args[0] == "all":
+            cur = now or dt.datetime.now().astimezone()
+            if cur.hour >= 18 or cur.hour < 6:
+                try:
+                    write_night_flag(
+                        done=not ready,
+                        reason="precheck-ready" if ready else "precheck-no-work",
+                        night_dir=night_dir,
+                        now=cur,
+                    )
+                except OSError as exc:
+                    print(f"vdt-precheck night-flag warning: {exc}", file=sys.stderr)
+        return 0 if ready else 1
     except Exception as exc:  # noqa: BLE001
         print(f"vdt-precheck error: {exc}", file=sys.stderr)
         return 2
