@@ -66,8 +66,45 @@ def test_dev_settings_subfences_vyductan_team_for_outbox(
     assert outbox in fs["allowRead"]
     assert outbox in perms["additionalDirectories"]
     assert "~/Developer/vyductan-agent" in perms["additionalDirectories"]
+    assert "~/Developer/vyductan-wt" in perms["additionalDirectories"]
+    assert "~/Developer/vyductan-wt" in fs["allowWrite"]
     assert "Edit(~/.vyductan-team/dev/outbox)" not in deny
     assert "Read(~/.vyductan-team/dev/outbox)" not in deny
+
+
+def test_parallel_wt_root_and_isolation_rules_in_dev_review_retro() -> None:
+    dev_cfg = install_orca.build_settings("dev", [])
+    dev_deny = dev_cfg["permissions"]["deny"]
+    dev_sb = dev_cfg["sandbox"]
+    assert any("fresh-worktree.sh *" in cmd for cmd in dev_sb["excludedCommands"])
+    assert "~/Developer/vyductan-wt" in dev_sb["filesystem"]["allowWrite"]
+    assert "Edit(~/Developer/vyductan/apps/vyductan.dev/.git/worktrees/vyductan-e2e)" in dev_deny
+    assert "Edit(~/Developer/vyductan/apps/vyductan.dev/.git/worktrees/vyductan-tester)" in dev_deny
+
+    review_cfg = install_orca.build_settings("review", [])
+    assert "~/Developer/vyductan-wt" in review_cfg["permissions"]["additionalDirectories"]
+    assert "Read(~/Developer/vyductan-wt/**)" in review_cfg["permissions"]["allow"]
+    assert "~/Developer/vyductan-wt/*/node_modules" in review_cfg["sandbox"]["filesystem"]["allowWrite"]
+    assert "~/Developer/vyductan-wt/*/.pnpm-store" in review_cfg["sandbox"]["filesystem"]["denyWrite"]
+
+    retro_cfg = install_orca.build_settings("retro", [])
+    assert "~/Developer/vyductan-wt" in retro_cfg["permissions"]["additionalDirectories"]
+    assert "Read(~/Developer/vyductan-wt/**)" in retro_cfg["permissions"]["allow"]
+    assert "~/Developer/vyductan-wt" in retro_cfg["sandbox"]["filesystem"]["allowRead"]
+
+
+def test_adapted_souls_reflect_parallel_worktrees_and_autonomous_retro() -> None:
+    cos_soul = install_orca.adapt_soul("cos")
+    assert "Đề xuất Retro (CoS đã tự duyệt)" in cos_soul
+    assert "wt-<id8>" in cos_soul
+
+    dev_soul = install_orca.adapt_soul("dev")
+    assert "fresh-worktree.sh <id8>" in dev_soul
+    assert "vyductan-wt/wt-<id8>" in dev_soul
+
+    retro_soul = install_orca.adapt_soul("retro")
+    assert "CoS autonomously reviews every proposal" in retro_soul
+    assert "vyductan-wt/wt-<id8>" in retro_soul
 
 
 @pytest.mark.parametrize("bot", ["review", "tester", "retro"])

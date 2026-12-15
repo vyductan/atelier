@@ -41,6 +41,7 @@ from pathlib import Path
 
 HOME = Path.home()
 REPO = HOME / "Developer" / "vyductan" / "apps" / "vyductan.dev"
+WT_ROOT = HOME / "Developer" / "vyductan-wt"
 VERDICTS = HOME / ".vyductan-team" / "verdicts"
 TEST_VERDICTS = VERDICTS / "test"
 COUNTERSIGNS = HOME / ".vyductan-team" / "countersign"
@@ -50,6 +51,10 @@ NTFY_TOPIC = HOME / ".atelier" / "openmausbot" / "secrets" / "ntfy-topic"
 NO_HOOKS = ("-c", "core.hooksPath=/dev/null")
 BRANCH = re.compile(r"^agent/[0-9a-f]{8}$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+TEST_LOOSENING_RE = re.compile(
+    r"\b(?:vi\.mock|vi\.doMock|vi\.stubEnv|vi\.stubGlobal|beforeEach|beforeAll|afterEach|afterAll)\b|\.(?:skip|only|todo)\b"
+)
 RUN_ID_RE = re.compile(r"/actions/runs/(\d+)")
 WATCH_LIMIT_S = 45 * 60
 CI_WAIT_LIMIT_S = 20 * 60
@@ -133,8 +138,26 @@ def change(base: str, tip: str) -> dict[str, str | None]:
     return out
 
 
+def _test_diff_requires_countersign(base: str, tip: str, path: str) -> bool:
+    """Return True when a modified existing test deletes lines or adds test-loosening constructs."""
+    raw = subprocess.run(
+        ["git", *NO_HOOKS, "-C", str(REPO), "diff", "--unified=0", "--no-renames", base, tip, "--", path],
+        capture_output=True,
+        text=True,
+    )
+    if raw.returncode != 0:
+        raise RuntimeError(f"git diff {path}: {raw.stderr.strip()[:200]}")
+    for line in raw.stdout.splitlines():
+        if line.startswith("-") and not line.startswith("--- "):
+            return True
+        if line.startswith("+") and not line.startswith("+++ "):
+            if TEST_LOOSENING_RE.search(line[1:]):
+                return True
+    return False
+
+
 def modified_existing_tests(base: str, tip: str) -> list[str]:
-    """Existing test files modified or deleted between base and tip."""
+    """Existing test files deleted, losing lines, or adding test-loosening constructs."""
     raw = subprocess.run(
         ["git", *NO_HOOKS, "-C", str(REPO), "diff", "--name-status", "-z", "--no-renames", base, tip],
         capture_output=True,
@@ -148,7 +171,9 @@ def modified_existing_tests(base: str, tip: str) -> list[str]:
     while i + 1 < len(tokens):
         status, path = tokens[i], tokens[i + 1]
         i += 2
-        if not status.startswith("A") and TEST_FILE_RE.search(path):
+        if status.startswith("A") or not TEST_FILE_RE.search(path):
+            continue
+        if status.startswith("D") or not status.startswith("M") or _test_diff_requires_countersign(base, tip, path):
             out.append(path)
     return out
 
@@ -528,17 +553,36 @@ def _write_json(path: Path, data) -> None:
 def _pr_title_and_body(branch: str, push_sha: str, verdict: dict, test_verdict: str, changed: list[str]) -> tuple[str, str]:
     subject = git("log", "-1", "--format=%s", push_sha, check=False) or f"feat: {branch}"
     task_id = str(verdict.get("task") or "")
-    task_url = f"https://www.vyductan.dev/projects/vyductan?task={task_id}" if task_id else branch
+    if UUID_RE.match(task_id):
+        task_line = f"https://www.vyductan.dev/projects/vyductan?task={task_id}"
+    elif task_id:
+        task_line = f"Retro auto-fix (`{task_id}`)"
+    else:
+        task_line = branch
     files_md = "\n".join(f"- `{p}`" for p in changed[:20])
     if len(changed) > 20:
         files_md += f"\n- ... (+{len(changed) - 20} files)"
     body = (
-        f"Task: {task_url}\n"
+        f"Task: {task_line}\n"
         f"Branch: `{branch}` (`{push_sha}`)\n"
         f"Review: `pass` (`{verdict.get('sha', '')[:9]}`) · Tester pre-merge: `{test_verdict}`\n\n"
         f"### Changed files ({len(changed)})\n{files_md}\n"
     )
     return subject[:120], body
+
+
+def cleanup_deployed_worktree(branch: str) -> None:
+    """Archive `.audit/agent__<id8>.tsv` and remove per-task worktree + local branch after merge."""
+    id8 = branch.split("/", 1)[1]
+    wt = WT_ROOT / f"wt-{id8}"
+    if wt.is_dir() and not wt.is_symlink():
+        audit_src = wt / ".audit" / f"agent__{id8}.tsv"
+        if audit_src.is_file() and not audit_src.is_symlink():
+            audit_dir = STATE / "audit"
+            audit_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(audit_src, audit_dir / audit_src.name)
+        git("worktree", "remove", "--force", str(wt), check=False)
+    git("branch", "-D", branch, check=False)
 
 
 def _watch_one_deploy(sha: str, branch: str, pr_num: int, pr_url: str, test_verdict: str, deploy_timeout: float, poll_interval: float) -> None:
@@ -655,6 +699,7 @@ def process(
             extra={"pr": pr_num, "pr_url": pr_url, "merge_sha": merge_sha, "test_verdict": test_verdict},
         )
         _cleanup_sidecars(path.name)
+        cleanup_deployed_worktree(branch)
         prs.pop(branch, None)
         _write_json(prs_file(), prs)
     except Busy as why:

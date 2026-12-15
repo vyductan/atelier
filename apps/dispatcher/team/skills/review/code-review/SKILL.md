@@ -5,11 +5,11 @@ description: Two-axis qualitative code review for vyductan.dev diffs (Standards 
 
 # Two-Axis Code Review
 
-Review the pinned diff (`git -C ~/Developer/vyductan-agent diff origin/main...HEAD`) along two strictly separate axes: **Standards** and **Spec**. Do not merge, average, or rerank findings across axes.
+Review the pinned diff (`git -C "$W" diff origin/main...HEAD`, where `W` is the task's assigned worktree `~/Developer/vyductan-wt/wt-<id8>`) along two strictly separate axes: **Standards** and **Spec**. Do not merge, average, or rerank findings across axes.
 
 ## Axis 1: `## Standards`
 
-Read the project's documented conventions in `~/Developer/vyductan-agent` first (skip files missing at `HEAD`):
+Read the project's documented conventions in `"$W"` first (skip files missing at `HEAD`):
 - `CODING_STANDARDS.md`
 - `GLOSSARY.md`
 - `docs/adr/` entries relevant to the touched subsystem
@@ -34,7 +34,7 @@ Note clearly under `## Standards`: each finding with `file:line`, classification
 
 ## Axis 2: `## Spec`
 
-Compare `git -C ~/Developer/vyductan-agent log --oneline origin/main..HEAD` and the full diff against the task's brief and `## Agent Brief` acceptance criteria:
+Compare `git -C "$W" log --oneline origin/main..HEAD` and the full diff against the task's brief and `## Agent Brief` acceptance criteria:
 1. Judge each acceptance criterion explicitly as `met`, `not met`, or `cannot tell` with exact code/test evidence (quote file + symbol/behavior).
 2. Report:
    - (a) **Missing / partial requirements** requested in the brief (`VERDICT: fail`).

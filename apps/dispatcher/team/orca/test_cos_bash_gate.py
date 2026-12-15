@@ -34,6 +34,7 @@ VDT_NIGHT = "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/di
     "orca orchestration inbox",
     VDT_GATE,
     VDT_COUNTERSIGN,
+    VDT_COUNTERSIGN.replace("old test asserted buggy behavior", "additions only (+406 -0), Review approved"),
     VDT_NIGHT + " check",
     VDT_NIGHT + " done",
     SEND + "\nNEW task 0690532a\nBody with $HOME, `ticks`; && | > < (parens) \"quotes' and \\ stays literal\nBRIEF",
@@ -64,6 +65,10 @@ def test_allowed(command: str) -> None:
     VDT_COUNTERSIGN.replace("0123456789abcdef0123456789abcdef01234567", "short"),
     VDT_COUNTERSIGN.replace("agent/0123abcd", "main"),
     VDT_COUNTERSIGN.replace("old test asserted buggy behavior", 'a"; rm -rf ~ #'),
+    VDT_COUNTERSIGN.replace("old test asserted buggy behavior", "$(x) test"),
+    VDT_COUNTERSIGN.replace("old test asserted buggy behavior", "`id` test"),
+    VDT_COUNTERSIGN.replace("old test asserted buggy behavior", r"a\b test"),
+    VDT_COUNTERSIGN.replace("old test asserted buggy behavior", 'a"b test'),
     VDT_COUNTERSIGN.replace("old test asserted buggy behavior", "abc"),  # < 5 chars
     VDT_COUNTERSIGN + " && id",
     VDT_NIGHT + " status",

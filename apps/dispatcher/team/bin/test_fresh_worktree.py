@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -104,7 +105,7 @@ def temp_worktree_env(tmp_path: Path) -> dict[str, Path]:
     }
 
 
-def _run_fresh_worktree(env: dict[str, Path]) -> subprocess.CompletedProcess[str]:
+def _run_fresh_worktree(env: dict[str, Path], *args: str, mock_pnpm: bool = False) -> subprocess.CompletedProcess[str]:
     tmp_path = env["tmp_path"]
     fake_home = tmp_path / "home"
     fake_home.mkdir(exist_ok=True)
@@ -115,11 +116,13 @@ def _run_fresh_worktree(env: dict[str, Path]) -> subprocess.CompletedProcess[str
     grep_bin = shutil.which("grep") or "/usr/bin/grep"
     mkdir_bin = shutil.which("mkdir") or "/bin/mkdir"
     rm_bin = shutil.which("rm") or "/bin/rm"
+    py_bin = sys.executable
 
     src = FRESH_WORKTREE.read_text()
-    replacements = (
+    replacements = [
         ("HOME=/Users/vyductan USER=vyductan", f"HOME={fake_home} USER={user}"),
         ("WT=/Users/vyductan/Developer/vyductan-agent", f"WT={env['wt']}"),
+        ("WT_ROOT=/Users/vyductan/Developer/vyductan-wt", f"WT_ROOT={tmp_path / 'vyductan-wt'}"),
         (
             "ADMIN=/Users/vyductan/Developer/vyductan/apps/vyductan.dev/.git/worktrees/vyductan-agent",
             f"ADMIN={env['admin']}",
@@ -135,19 +138,36 @@ def _run_fresh_worktree(env: dict[str, Path]) -> subprocess.CompletedProcess[str
         ("DEV_RUN=/Users/vyductan/.vyductan-team/dev", f"DEV_RUN={env['dev_run']}"),
         ("REVIEW_PNPM=/Users/vyductan/.vyductan-team/review/pnpm", f"REVIEW_PNPM={env['review_pnpm']}"),
         ("-c protocol.https.allow=always", "-c protocol.file.allow=always"),
+        ("/usr/bin/python3", py_bin),
         ("/usr/bin/git", git_bin),
         ("/usr/bin/cmp", cmp_bin),
         ("/usr/bin/awk", awk_bin),
         ("/usr/bin/grep", grep_bin),
         ("/bin/mkdir", mkdir_bin),
         ("/bin/rm", rm_bin),
-    )
+    ]
+    if mock_pnpm:
+        fake_bin = tmp_path / "fake_bin"
+        fake_bin.mkdir(exist_ok=True)
+        pnpm_shim = fake_bin / "pnpm"
+        pnpm_shim.write_text(
+            "#!/bin/sh\n"
+            "mkdir -p node_modules\n"
+            'printf \'  "storeDir": "%s/v11"\\n\' "$pnpm_config_store_dir" > node_modules/.modules.yaml\n'
+        )
+        pnpm_shim.chmod(0o755)
+        replacements.append(
+            (
+                "PATH=/Users/vyductan/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+                f"PATH={fake_bin}:/usr/bin:/bin",
+            )
+        )
     for old, new in replacements:
         src = src.replace(old, new)
     script_copy = tmp_path / "fresh-worktree.sh"
     script_copy.write_text(src)
     return subprocess.run(
-        [shutil.which("zsh") or "/bin/zsh", "-f", str(script_copy)],
+        [shutil.which("zsh") or "/bin/zsh", "-f", str(script_copy), *args],
         capture_output=True, text=True, check=False,
     )
 
@@ -191,3 +211,45 @@ def test_fresh_worktree_refuses_other_untracked_files(temp_worktree_env: dict[st
     assert res.returncode == 3
     assert "STOP: the worktree has uncommitted changes" in res.stdout
     assert stray.read_text() == "wip"
+
+
+def test_per_task_worktrees_run_independently_and_guard_duplicates(temp_worktree_env: dict[str, Path]) -> None:
+    tmp_path = temp_worktree_env["tmp_path"]
+    wt_root = tmp_path / "vyductan-wt"
+
+    r1 = _run_fresh_worktree(temp_worktree_env, "1111aaaa", mock_pnpm=True)
+    r2 = _run_fresh_worktree(temp_worktree_env, "2222bbbb", mock_pnpm=True)
+    assert r1.returncode == 0, r1.stdout + r1.stderr
+    assert r2.returncode == 0, r2.stdout + r2.stderr
+    assert "on branch agent/1111aaaa" in r1.stdout
+    assert "on branch agent/2222bbbb" in r2.stdout
+    assert (wt_root / "wt-1111aaaa" / ".git").exists()
+    assert (wt_root / "wt-2222bbbb" / ".git").exists()
+    b1 = subprocess.run(["git", "-C", str(wt_root / "wt-1111aaaa"), "branch", "--show-current"], capture_output=True, text=True, check=True).stdout.strip()
+    b2 = subprocess.run(["git", "-C", str(wt_root / "wt-2222bbbb"), "branch", "--show-current"], capture_output=True, text=True, check=True).stdout.strip()
+    assert b1 == "agent/1111aaaa" and b2 == "agent/2222bbbb"
+
+    dup = _run_fresh_worktree(temp_worktree_env, "1111aaaa", mock_pnpm=True)
+    assert dup.returncode == 3
+    assert "already exists" in dup.stdout
+
+
+@pytest.mark.parametrize("bad_arg", ["../bad", "123", "a b", "1111aaaz"])
+def test_per_task_worktree_rejects_invalid_id8(temp_worktree_env: dict[str, Path], bad_arg: str) -> None:
+    res = _run_fresh_worktree(temp_worktree_env, bad_arg, mock_pnpm=True)
+    assert res.returncode == 2
+    assert "STOP: usage: fresh-worktree.sh" in res.stdout
+
+
+def test_per_task_worktree_refuses_stale_local_branch(temp_worktree_env: dict[str, Path]) -> None:
+    main_repo = temp_worktree_env["main_repo"]
+    subprocess.run(["git", "-C", str(main_repo), "branch", "agent/3333cccc", "main"], check=True)
+    (main_repo / "advance.txt").write_text("newer\n")
+    subprocess.run(["git", "-C", str(main_repo), "add", "advance.txt"], check=True)
+    subprocess.run(["git", "-C", str(main_repo), "commit", "-qm", "advance main"], check=True)
+    subprocess.run(["git", "-C", str(main_repo), "push", "-q", "origin", "main"], check=True)
+
+    res = _run_fresh_worktree(temp_worktree_env, "3333cccc", mock_pnpm=True)
+    assert res.returncode == 3
+    assert "STOP: stale local branch agent/3333cccc predates origin/main" in res.stdout
+    assert not (temp_worktree_env["tmp_path"] / "vyductan-wt" / "wt-3333cccc").exists()

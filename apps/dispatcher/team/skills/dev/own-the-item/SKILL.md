@@ -15,7 +15,7 @@ Your branch (`agent/<id8>`) is code-ready when ALL of these hold on its latest c
 
 1. Reproducing test (red before fix -> green after) from `fix-root-cause`, or explicit explanation why unit/component tests cannot cover it without E2E;
 2. Every acceptance criterion in the task's `## Agent Brief` is met;
-3. Clean CI-parity checks on every touched package from `~/Developer/vyductan-agent`:
+3. Clean CI-parity checks on every touched package from your worktree root (`W=~/Developer/vyductan-wt/wt-<id8>`):
    - `node scripts/check-services-boundary.mjs`
    - Prettier on changed files: `./node_modules/.bin/prettier --check <changed_files>`
    - Touched `apps/web`: `pnpm -F web lint`, `pnpm -F web typecheck`, `CI=1 pnpm -F web test:run`
@@ -25,7 +25,7 @@ Your branch (`agent/<id8>`) is code-ready when ALL of these hold on its latest c
 
 ## Decision log (`.audit/`)
 
-Keep `~/Developer/vyductan-agent/.audit/agent__<id8>.tsv` (git-ignored and excluded — never `git add` it).
+Keep `<worktree>/.audit/agent__<id8>.tsv` (inside your assigned `~/Developer/vyductan-wt/wt-<id8>` worktree, git-ignored and excluded — never `git add` it).
 Create it with header `time	step	decision	why	evidence	result` and append one row per step (`repro`, `hypothesis`, `fix`, `verify`, `review`, `tester`, `ci`, `premise`, `escalate`, `stop`). Tabs between fields, no tabs/newlines inside a field. Never write inside `~/.vyductan-team/` (blocked by sandbox).
 
 ## Rework loop
@@ -47,7 +47,7 @@ On `REWORK` (Review fail, Tester fail, CI fail, or rebase conflict):
 
 Start your report (after `worker.md` headings or right under `Result`) with **exact first word `ready`, `stuck`, or `env`** (use `env` ONLY when `fresh-worktree.sh` prints `STOP:` or the worktree/toolchain environment is broken before touching the task), then:
 - **Plan**: brief intent & approach
-- **Decision log**: path `~/Developer/vyductan-agent/.audit/agent__<id8>.tsv` + notable rows (`premise`, edited tests, failed turns)
+- **Decision log**: path `~/Developer/vyductan-wt/wt-<id8>/.audit/agent__<id8>.tsv` + notable rows (`premise`, edited tests, failed turns)
 - **Blockers** (only if any)
 - **Proposals** (optional out-of-scope follow-ups)
 - **Result**: branch `agent/<id8>`, full 40-char `HEAD` SHA, files changed, red->green test output, and `Checked:` / `Not checked:` exact command summaries.

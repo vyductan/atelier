@@ -25,10 +25,12 @@
   "permissions": {
     "additionalDirectories": [
       "~/Developer/vyductan-agent",
+      "~/Developer/vyductan-wt",
       "~/Developer/vyductan/apps/vyductan.dev/.git"
     ],
     "allow": [
       "Read(~/Developer/vyductan-agent/**)",
+      "Read(~/Developer/vyductan-wt/**)",
       "Read(~/Developer/vyductan/apps/vyductan.dev/.git/**)"
     ],
     "deny": [
@@ -124,6 +126,8 @@
         "~/.vyductan-team/review/pnpm",
         "~/Developer/vyductan-agent/node_modules",
         "~/Developer/vyductan-agent/**/node_modules",
+        "~/Developer/vyductan-wt/*/node_modules",
+        "~/Developer/vyductan-wt/*/**/node_modules",
         "~/.vyductan-team/review/outbox"
       ],
       "denyRead": [
@@ -138,11 +142,15 @@
         "~/.config",
         "~/Developer",
         "~/Developer/vyductan-agent/.env.local-db",
-        "~/Developer/vyductan-agent/packages/claude-plugins/vyductan-tasks/.mcp.json"
+        "~/Developer/vyductan-agent/packages/claude-plugins/vyductan-tasks/.mcp.json",
+        "~/Developer/vyductan-wt/*/.env",
+        "~/Developer/vyductan-wt/*/.env.*",
+        "~/Developer/vyductan-wt/*/packages/claude-plugins/vyductan-tasks/.mcp.json"
       ],
       "allowRead": [
         "~/.config/git",
         "~/Developer/vyductan-agent",
+        "~/Developer/vyductan-wt",
         "~/Developer/vyductan/apps/vyductan.dev/.git",
         "~/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/review-verdict.sh"
       ],
@@ -151,7 +159,8 @@
         "~/.vyductan-team/gate",
         "~/.vyductan-team/verdicts",
         "~/.vyductan-team/countersign",
-        "~/Developer/vyductan-agent/.pnpm-store"
+        "~/Developer/vyductan-agent/.pnpm-store",
+        "~/Developer/vyductan-wt/*/.pnpm-store"
       ]
     },
     "network": {

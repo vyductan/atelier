@@ -11,7 +11,7 @@ Every shipped line traces to the brief and verified evidence. Smallest justified
 
 ## 1. Reproduce first (test on base)
 
-- Read the affected code in `~/Developer/vyductan-agent` and any local test conventions (`apps/web/tests/` holds web tests, NOT `apps/web/src/`).
+- Read the affected code in your assigned worktree (`~/Developer/vyductan-wt/wt-<id8>`) and any local test conventions (`apps/web/tests/` holds web tests, NOT `apps/web/src/`).
 - Write a behavioral test (or component/unit test) covering the bug or new acceptance criterion BEFORE changing production code:
   - Test observable user/API behavior (rendered output, URL, state/error, store result), never implementation internals.
   - Note `@acme/ui` `<Field>` normalizes `undefined` to `null`: any UI control fix should handle `null` cleanly; `history.pushState`/`replaceState` must never reuse `globalThis.history.state` (`__NA` marker trap).

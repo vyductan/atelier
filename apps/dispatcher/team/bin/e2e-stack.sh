@@ -22,9 +22,73 @@ SRV=/Users/vyductan/Developer/vyductan-e2e
 TST=/Users/vyductan/Developer/vyductan-tester
 RUN=/Users/vyductan/.vyductan-team/e2e-stack
 GATE_PY=${0:A:h}/vdt_gate.py
+LOCK_DIR=$RUN/qa.lock.d
+LOCK_WAIT_S=900
+LOCK_STALE_S=1200
+LOCK_GRACE_S=180
+LOCK_HELD=0
 mkdir -p $RUN
 [[ -d $RUN && ! -L $RUN && -O $RUN ]] || { print -u2 "$RUN không phải thư mục thật của chủ"; exit 1 }
 chmod -R go-rwx $RUN
+
+TRAPEXIT() {
+  (( LOCK_HELD )) && rm -rf -- "$LOCK_DIR"
+}
+
+lock_holder_if_stale() {
+  local now age owner="unknown" epoch=0 mtime=0 app_pid=""
+  now=$(date +%s)
+  if [[ -f $LOCK_DIR/meta && ! -L $LOCK_DIR/meta ]]; then
+    owner=$(sed -n 's/^owner=//p' $LOCK_DIR/meta | head -n 1)
+    epoch=$(sed -n 's/^epoch=//p' $LOCK_DIR/meta | head -n 1)
+  fi
+  if [[ ! $epoch =~ '^[0-9]+$' ]] || (( epoch == 0 )); then
+    mtime=$(/usr/bin/stat -f %m "$LOCK_DIR" 2>/dev/null || stat -c %Y "$LOCK_DIR" 2>/dev/null || echo "$now")
+    # Give a concurrent creator a short window to write meta before treating an empty lock as broken.
+    (( now - mtime < 5 )) && return 1
+    epoch=$mtime
+  fi
+  age=$(( now - epoch ))
+  if (( age > LOCK_STALE_S )); then
+    print -r -- "$owner"
+    return 0
+  fi
+  if (( age > LOCK_GRACE_S )) && ! lsof -ti tcp:3100 -sTCP:LISTEN >/dev/null 2>&1; then
+    [[ -f $RUN/app.pid && ! -L $RUN/app.pid ]] && app_pid=$(<$RUN/app.pid)
+    if [[ -z $app_pid ]] || ! kill -0 "$app_pid" 2>/dev/null; then
+      print -r -- "$owner"
+      return 0
+    fi
+  fi
+  return 1
+}
+
+acquire_lock() {
+  local label=$1 waited=0 notified=0 stale_owner="" cur_owner=""
+  while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+    if stale_owner=$(lock_holder_if_stale); then
+      rm -rf -- "$LOCK_DIR"
+      print "reclaimed stale e2e lock (${stale_owner:-unknown})"
+      continue
+    fi
+    if (( waited >= LOCK_WAIT_S )); then
+      cur_owner="unknown"
+      [[ -f $LOCK_DIR/meta ]] && cur_owner=$(sed -n 's/^owner=//p' $LOCK_DIR/meta | head -n 1)
+      print -u2 "e2e stack busy ($cur_owner) — timeout sau ${LOCK_WAIT_S}s"
+      return 1
+    fi
+    if (( ! notified )); then
+      cur_owner="unknown"
+      [[ -f $LOCK_DIR/meta ]] && cur_owner=$(sed -n 's/^owner=//p' $LOCK_DIR/meta | head -n 1)
+      print "e2e stack busy ($cur_owner) — waiting..."
+      notified=1
+    fi
+    sleep 1
+    (( waited += 1 ))
+  done
+  printf 'owner=%s\nepoch=%s\n' "$label" "$(date +%s)" > "$LOCK_DIR/meta"
+  LOCK_HELD=1
+}
 
 stop() {
   local f p
@@ -81,6 +145,13 @@ doctor() {
       print "INFO: worktree not created yet ($wt)"
     fi
   done
+  if [[ -d $LOCK_DIR ]]; then
+    local lock_owner="unknown"
+    [[ -f $LOCK_DIR/meta ]] && lock_owner=$(sed -n 's/^owner=//p' $LOCK_DIR/meta | head -n 1)
+    print "INFO: e2e lock held ($lock_owner)"
+  else
+    print "INFO: e2e lock free"
+  fi
   return $fail
 }
 
@@ -89,7 +160,7 @@ TARGET_SHA=""
 case "$#:${1:-}" in
   0:) ;;
   1:doctor) doctor; exit $? ;;
-  1:down) stop; print "e2e stack: stopped"; exit 0 ;;
+  1:down) stop; rm -rf -- "$LOCK_DIR"; print "e2e stack: stopped"; exit 0 ;;
   3:branch)
     TARGET_BRANCH=${2:-}
     TARGET_SHA=${3:-}
@@ -99,6 +170,8 @@ case "$#:${1:-}" in
     ;;
   *) print -u2 "dùng: e2e-stack.sh [doctor | down | branch agent/<8 hex> <40-char sha>]"; exit 2 ;;
 esac
+
+acquire_lock "${TARGET_BRANCH:-origin/main}" || exit 1
 
 git -C $REPO fetch -q origin main || { print -u2 "git fetch hỏng"; exit 1 }
 MAIN=$(git -C $REPO rev-parse origin/main)
@@ -193,7 +266,7 @@ SECRET=e2e-auth-secret-not-used-anywhere-else-0000
   SUPABASE_SERVICE_ROLE_KEY=$SVC \
   SUPABASE_JWT_SECRET=$JWT \
   AUTH_SECRET=$SECRET BETTER_AUTH_SECRET=$SECRET AUTH_COOKIE_PREFIX=better-auth \
-  ADMIN_EMAIL_ADDRESS=e2e-admin@example.com \
+  ADMIN_EMAIL_ADDRESS=e2e@vyductan.test \
   RESEND_API_KEY=re_e2e_not_a_real_key \
   nohup pnpm dev > $RUN/app.log 2>&1 & print $! > $RUN/app.pid)
 
@@ -224,7 +297,7 @@ rm -rf -- $RUN/browser-home && mkdir -p $RUN/browser-home/tmp
 
 for i in {1..90}; do
   code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/sign-in)
-  [[ $code == 200 ]] && grep -q Listening $RUN/browser.log && { print "e2e stack: ready (app :3100, browser on :3111, DB reset, $LABEL); config: scenarios/_botfix/playwright.config.ts"; exit 0 }
+  [[ $code == 200 ]] && grep -q Listening $RUN/browser.log && { LOCK_HELD=0; print "e2e stack: ready (app :3100, browser on :3111, DB reset, $LABEL); config: scenarios/_botfix/playwright.config.ts"; exit 0 }
   sleep 2
 done
 print -u2 "e2e stack: chưa lên sau 180s (xem $RUN/app.log, $RUN/browser.log)"

@@ -46,6 +46,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     for name, value in {
         "REPO": repo,
+        "WT_ROOT": tmp_path / "vyductan-wt",
         "VERDICTS": verdicts,
         "TEST_VERDICTS": test_verdicts,
         "COUNTERSIGNS": countersigns,
@@ -404,3 +405,89 @@ def test_deploy_is_watched_until_vercel_answers(world) -> None:
     assert len(world["pings"]) == 1 and "LỖI" in world["pings"][0]
     G.main([])
     assert len(world["pings"]) == 1
+
+
+def test_pure_addition_existing_test_needs_no_countersign(world) -> None:
+    base_text = (world["repo"] / "apps" / "web" / "tests" / "existing.test.ts").read_text()
+    sha = world["branch"](
+        "agent/0123abcd",
+        {"apps/web/tests/existing.test.ts": base_text + 'it("new case", () => expect(2).toBe(2));\n'},
+    )
+    world["review"]("agent/0123abcd", sha)
+    world["tester"]("agent/0123abcd", sha, "pass")
+    G.main([])
+    assert outcome(world["state"]) == ["deployed"]
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        'vi.mock("./x");\n',
+        'vi.doMock("./x");\n',
+        "beforeEach(() => {});\n",
+        "beforeAll(() => {});\n",
+        "afterEach(() => {});\n",
+        "afterAll(() => {});\n",
+        'it.skip("x", () => {});\n',
+        'test.only("x", () => {});\n',
+        'it.todo("x");\n',
+        'vi.stubEnv("A", "1");\n',
+        'vi.stubGlobal("fetch", () => {});\n',
+    ],
+)
+def test_addition_with_loosening_construct_still_requires_countersign(world, snippet: str) -> None:
+    before = world["remote_main"]()
+    base_text = (world["repo"] / "apps" / "web" / "tests" / "existing.test.ts").read_text()
+    sha = world["branch"](
+        "agent/0123abcd",
+        {"apps/web/tests/existing.test.ts": base_text + snippet},
+    )
+    world["review"]("agent/0123abcd", sha)
+    world["tester"]("agent/0123abcd", sha, "pass")
+    G.main([])
+    assert world["remote_main"]() == before
+    assert (world["verdicts"] / "agent__0123abcd.json").exists()
+
+    world["countersign"]("agent/0123abcd", sha)
+    G.main([])
+    assert outcome(world["state"]) == ["deployed"]
+
+
+def test_deleted_line_or_deleted_test_file_still_requires_countersign(world) -> None:
+    before = world["remote_main"]()
+    sh(world["repo"], "switch", "-q", "-c", "agent/0123abcd", "origin/main")
+    sh(world["repo"], "rm", "-q", "apps/web/tests/existing.test.ts")
+    sh(world["repo"], "commit", "-qm", "delete test")
+    sha = sh(world["repo"], "rev-parse", "HEAD")
+    sh(world["repo"], "switch", "-q", "main")
+    world["review"]("agent/0123abcd", sha)
+    world["tester"]("agent/0123abcd", sha, "pass")
+    G.main([])
+    assert world["remote_main"]() == before
+    assert (world["verdicts"] / "agent__0123abcd.json").exists()
+
+
+def test_synthetic_retro_id_pr_body_and_worktree_cleanup(world) -> None:
+    wt = G.WT_ROOT / "wt-abcd1234"
+    G.WT_ROOT.mkdir(parents=True, exist_ok=True)
+    sh(world["repo"], "worktree", "add", "-q", "-b", "agent/abcd1234", str(wt), "origin/main")
+    (wt / "apps" / "web" / "src" / "b.ts").write_text("retro\n")
+    (wt / ".audit").mkdir(exist_ok=True)
+    (wt / ".audit" / "agent__abcd1234.tsv").write_text("time\tstep\n1\tverify\n")
+    sh(wt, "add", "apps/web/src/b.ts")
+    sh(wt, "commit", "-qm", "chore: retro auto-fix")
+    sha = sh(wt, "rev-parse", "HEAD")
+
+    vpath = world["verdicts"] / "agent__abcd1234.json"
+    vpath.write_text(json.dumps({"branch": "agent/abcd1234", "sha": sha, "verdict": "pass", "task": "abcd1234"}))
+    world["tester"]("agent/abcd1234", sha, "pass")
+    G.main([])
+
+    assert outcome(world["state"]) == ["deployed"]
+    pr = world["gh_state"]["prs"][1]
+    assert "Task: Retro auto-fix (`abcd1234`)" in pr["body"]
+    assert "?task=" not in pr["body"]
+    assert (world["state"] / "audit" / "agent__abcd1234.tsv").read_text() == "time\tstep\n1\tverify\n"
+    assert not wt.exists()
+    branches = sh(world["repo"], "branch", "--list", "agent/abcd1234")
+    assert branches == ""

@@ -104,14 +104,16 @@
     "allowUnsandboxedCommands": false,
     "autoAllowBashIfSandboxed": true,
     "excludedCommands": [
-      "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/fresh-worktree.sh"
+      "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/fresh-worktree.sh",
+      "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/fresh-worktree.sh *"
     ],
     "filesystem": {
       "allowWrite": [
+        "~/Developer/vyductan-wt",
         "~/Developer/vyductan/apps/vyductan.dev/.git/objects",
         "~/Developer/vyductan/apps/vyductan.dev/.git/refs/heads/agent",
         "~/Developer/vyductan/apps/vyductan.dev/.git/logs/refs/heads/agent",
-        "~/Developer/vyductan/apps/vyductan.dev/.git/worktrees/vyductan-agent"
+        "~/Developer/vyductan/apps/vyductan.dev/.git/worktrees"
       ],
       "denyRead": [
         "~/.ssh",
@@ -129,6 +131,9 @@
       ],
       "denyWrite": [
         "~/Developer/vyductan-agent/.claude",
+        "~/Developer/vyductan-wt/*/.claude",
+        "~/Developer/vyductan/apps/vyductan.dev/.git/worktrees/vyductan-e2e",
+        "~/Developer/vyductan/apps/vyductan.dev/.git/worktrees/vyductan-tester",
         "~/.vyductan-team/countersign"
       ]
     },

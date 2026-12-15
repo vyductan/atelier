@@ -8,6 +8,7 @@
     "additionalDirectories": [
       "~/Developer/vyductan",
       "~/Developer/vyductan-agent",
+      "~/Developer/vyductan-wt",
       "~/.vyductan-team/gate",
       "~/.vyductan-team/review/runs",
       "~/.vyductan-team/retro/outbox"
@@ -15,6 +16,7 @@
     "allow": [
       "Read(~/Developer/vyductan/**)",
       "Read(~/Developer/vyductan-agent/**)",
+      "Read(~/Developer/vyductan-wt/**)",
       "Read(~/.vyductan-team/gate/**)",
       "Read(~/.vyductan-team/review/runs/**)",
       "Read(~/.vyductan-team/retro/outbox/**)",
@@ -139,6 +141,7 @@
       "allowRead": [
         "~/.config/git",
         "~/Developer/vyductan-agent",
+        "~/Developer/vyductan-wt",
         "~/Developer/vyductan/AGENTS.md",
         "~/Developer/vyductan/docs/agents",
         "~/Developer/vyductan/apps/vyductan.dev",

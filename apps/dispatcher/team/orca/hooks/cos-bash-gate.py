@@ -17,7 +17,7 @@ GATE_CMD = re.compile(
 )
 COUNTERSIGN_CMD = re.compile(
     r"^/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-countersign\.sh "
-    r'agent/[0-9a-f]{8} [0-9a-f]{40} "[A-Za-z0-9 ._:/-]{5,160}"$'
+    r'agent/[0-9a-f]{8} [0-9a-f]{40} "[A-Za-z0-9 ._:/,+()-]{5,160}"$'
 )
 NIGHT_CMD = re.compile(
     r"^/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-night\.sh (?:check|done)$"

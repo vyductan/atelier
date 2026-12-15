@@ -119,6 +119,37 @@ def test_format_worktree_reports_dirty_entries(
     assert wt == "Dev worktree: HEAD | DIRTY (2: ?? .pnpm-store/, M foo.ts)"
 
 
+def test_format_parallel_worktrees(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    wt_root = tmp_path / "vyductan-wt"
+    assert S.format_parallel_worktrees(wt_root) == ["Task worktrees: none"]
+
+    wt_root.mkdir()
+    (wt_root / "wt-1111aaaa").mkdir()
+    (wt_root / "wt-2222bbbb").mkdir()
+
+    def fake_run(args: list[str], timeout: int = 10):
+        cmd = " ".join(args)
+        if "wt-1111aaaa" in cmd and "branch --show-current" in cmd:
+            return 0, "agent/1111aaaa", ""
+        if "wt-2222bbbb" in cmd and "branch --show-current" in cmd:
+            return 0, "agent/2222bbbb", ""
+        if "wt-1111aaaa" in cmd and "status --porcelain" in cmd:
+            return 0, "", ""
+        if "wt-2222bbbb" in cmd and "status --porcelain" in cmd:
+            return 0, " M foo.ts", ""
+        return 1, "", ""
+
+    monkeypatch.setattr(S, "run_cmd", fake_run)
+    all_lines = S.format_parallel_worktrees(wt_root)
+    assert all_lines == [
+        "Task worktree wt-1111aaaa: agent/1111aaaa | clean",
+        "Task worktree wt-2222bbbb: agent/2222bbbb | DIRTY (1)",
+    ]
+    assert S.format_parallel_worktrees(wt_root, id8="1111aaaa") == [
+        "Task worktree wt-1111aaaa: agent/1111aaaa | clean",
+    ]
+
+
 def test_format_bots_healthy_warning_and_missing(tmp_path: Path) -> None:
     configs = {
         "cos": {"name": "CoS", "agent": "claude"},

@@ -39,6 +39,7 @@ COS_LOGS_DIR = Path.home() / ".claude" / "projects" / "-Users-vyductan--orca-bot
 TEAM_BOT_SLUGS = ("cos", "dev", "review", "tester", "retro", "ops", "intake")
 CLAUDE_SANDBOX_BOTS = frozenset({"cos", "tester", "retro", "ops"})
 DEV_WORKTREE = Path.home() / "Developer" / "vyductan-agent"
+WT_ROOT = Path.home() / "Developer" / "vyductan-wt"
 ID8_RE = re.compile(r"^[0-9a-f]{8}$", re.IGNORECASE)
 RUNTIME_PROC_RE = re.compile(r"/team/bin/(vdt_gate\.py|vdt-gate\.sh|e2e-stack\.sh)(?:\s|$)")
 
@@ -202,6 +203,28 @@ def format_worktree(worktree: Path = DEV_WORKTREE, id8: str | None = None) -> st
     return f"Dev worktree: {cur} | {dirty_str}{extra}"
 
 
+def format_parallel_worktrees(wt_root: Path = WT_ROOT, id8: str | None = None) -> list[str]:
+    if not wt_root.is_dir():
+        return ["Task worktrees: none"]
+    dirs = sorted(p for p in wt_root.iterdir() if p.is_dir() and not p.is_symlink() and p.name.startswith("wt-"))
+    if id8:
+        dirs = [p for p in dirs if p.name == f"wt-{id8}"]
+    if not dirs:
+        return [f"Task worktrees: none{f' for wt-{id8}' if id8 else ''}"]
+    lines: list[str] = []
+    for p in dirs:
+        rc, head, _ = run_cmd(["git", "-C", str(p), "branch", "--show-current"])
+        cur = head if rc == 0 and head else "detached"
+        rc_st, st_out, _ = run_cmd(["git", "-C", str(p), "status", "--porcelain"])
+        if rc_st == 0:
+            dirty_lines = [ln.strip() for ln in st_out.splitlines() if ln.strip()]
+            dirty = "clean" if not dirty_lines else f"DIRTY ({len(dirty_lines)})"
+        else:
+            dirty = "status-unknown"
+        lines.append(f"Task worktree {p.name}: {cur} | {dirty}")
+    return lines
+
+
 def parse_runtime_procs(ps_out: str) -> list[str]:
     pids: list[str] = []
     for line in ps_out.splitlines():
@@ -297,6 +320,7 @@ def main(argv: list[str] | None = None) -> int:
         out.append(f"Open agent PRs: unavailable ({gh_err or 'gh error'})")
 
     out.append(format_worktree(id8=id8))
+    out.extend(format_parallel_worktrees(id8=id8))
     out.extend(format_gate_tail())
 
     print("\n".join(out))

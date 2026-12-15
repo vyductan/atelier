@@ -142,6 +142,8 @@
       "Edit(~/.Trash/**)",
       "Edit(~/.adal)",
       "Edit(~/.adal/**)",
+      "Edit(~/.agent-browser)",
+      "Edit(~/.agent-browser/**)",
       "Edit(~/.agentmemory)",
       "Edit(~/.agentmemory/**)",
       "Edit(~/.agents)",
@@ -668,6 +670,10 @@
       "Edit(~/Developer/vyductan/.playwright-mcp/**)",
       "Edit(~/Developer/vyductan/.pnpm-store)",
       "Edit(~/Developer/vyductan/.pnpm-store/**)",
+      "Edit(~/Developer/vyductan/.pytest_cache)",
+      "Edit(~/Developer/vyductan/.pytest_cache/**)",
+      "Edit(~/Developer/vyductan/.ruff_cache)",
+      "Edit(~/Developer/vyductan/.ruff_cache/**)",
       "Edit(~/Developer/vyductan/.scratch)",
       "Edit(~/Developer/vyductan/.scratch/**)",
       "Edit(~/Developer/vyductan/.vscode)",
@@ -790,6 +796,8 @@
       "Edit(~/Developer/vyductan/apps/claude-desktop-profiles.zip/**)",
       "Edit(~/Developer/vyductan/apps/dashboard-app)",
       "Edit(~/Developer/vyductan/apps/dashboard-app/**)",
+      "Edit(~/Developer/vyductan/apps/hammerspoon-window-switcher)",
+      "Edit(~/Developer/vyductan/apps/hammerspoon-window-switcher/**)",
       "Edit(~/Developer/vyductan/apps/notes)",
       "Edit(~/Developer/vyductan/apps/notes/**)",
       "Edit(~/Developer/vyductan/apps/orca-multi-git)",
@@ -936,6 +944,8 @@
       "Edit(~/Developer/vyductan/apps/vyductan.dev/.git/gitbutler/**)",
       "Edit(~/Developer/vyductan/apps/vyductan.dev/.git/gk)",
       "Edit(~/Developer/vyductan/apps/vyductan.dev/.git/gk/**)",
+      "Edit(~/Developer/vyductan/apps/vyductan.dev/.git/glab-cli)",
+      "Edit(~/Developer/vyductan/apps/vyductan.dev/.git/glab-cli/**)",
       "Edit(~/Developer/vyductan/apps/vyductan.dev/.git/hooks)",
       "Edit(~/Developer/vyductan/apps/vyductan.dev/.git/index)",
       "Edit(~/Developer/vyductan/apps/vyductan.dev/.git/index/**)",
@@ -1360,6 +1370,10 @@
       "Read(~/Developer/vyductan/.playwright-mcp/**)",
       "Read(~/Developer/vyductan/.pnpm-store)",
       "Read(~/Developer/vyductan/.pnpm-store/**)",
+      "Read(~/Developer/vyductan/.pytest_cache)",
+      "Read(~/Developer/vyductan/.pytest_cache/**)",
+      "Read(~/Developer/vyductan/.ruff_cache)",
+      "Read(~/Developer/vyductan/.ruff_cache/**)",
       "Read(~/Developer/vyductan/.scratch)",
       "Read(~/Developer/vyductan/.scratch/**)",
       "Read(~/Developer/vyductan/.vscode)",
@@ -1482,6 +1496,8 @@
       "Read(~/Developer/vyductan/apps/claude-desktop-profiles.zip/**)",
       "Read(~/Developer/vyductan/apps/dashboard-app)",
       "Read(~/Developer/vyductan/apps/dashboard-app/**)",
+      "Read(~/Developer/vyductan/apps/hammerspoon-window-switcher)",
+      "Read(~/Developer/vyductan/apps/hammerspoon-window-switcher/**)",
       "Read(~/Developer/vyductan/apps/notes)",
       "Read(~/Developer/vyductan/apps/notes/**)",
       "Read(~/Developer/vyductan/apps/orca-multi-git)",
@@ -1675,6 +1691,7 @@
     ],
     "additionalDirectories": [
       "~/Developer/vyductan-agent",
+      "~/Developer/vyductan-wt",
       "~/.vyductan-team/dev/outbox"
     ]
   },
@@ -1685,15 +1702,17 @@
     "autoAllowBashIfSandboxed": true,
     "excludedCommands": [
       "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/fresh-worktree.sh",
+      "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/fresh-worktree.sh *",
       "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/orca/bin/orca-reply.sh dev *"
     ],
     "filesystem": {
       "allowWrite": [
         "~/Developer/vyductan-agent",
+        "~/Developer/vyductan-wt",
         "~/Developer/vyductan/apps/vyductan.dev/.git/objects",
         "~/Developer/vyductan/apps/vyductan.dev/.git/refs/heads/agent",
         "~/Developer/vyductan/apps/vyductan.dev/.git/logs/refs/heads/agent",
-        "~/Developer/vyductan/apps/vyductan.dev/.git/worktrees/vyductan-agent",
+        "~/Developer/vyductan/apps/vyductan.dev/.git/worktrees",
         "~/.vyductan-team/dev/outbox"
       ],
       "denyRead": [
@@ -1744,11 +1763,15 @@
       "allowRead": [
         "~/.config/git",
         "~/Developer/vyductan-agent",
+        "~/Developer/vyductan-wt",
         "~/Developer/vyductan/apps/vyductan.dev/.git",
         "~/.vyductan-team/dev/outbox"
       ],
       "denyWrite": [
         "~/Developer/vyductan-agent/.claude",
+        "~/Developer/vyductan-wt/*/.claude",
+        "~/Developer/vyductan/apps/vyductan.dev/.git/worktrees/vyductan-e2e",
+        "~/Developer/vyductan/apps/vyductan.dev/.git/worktrees/vyductan-tester",
         "~/.vyductan-team/countersign",
         "~/.vyductan-team/cos",
         "~/.vyductan-team/e2e-stack",

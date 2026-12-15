@@ -13,15 +13,21 @@ emulate -L zsh
 # Fixed paths, no environment overrides: this runs OUTSIDE the sandbox, so nothing the caller
 # sets may redirect it (tests run a copy with these two lines swapped).
 W=/Users/vyductan/Developer/vyductan-agent
+WT_ROOT=/Users/vyductan/Developer/vyductan-wt
 D=/Users/vyductan/.vyductan-team/verdicts
 if [[ $# -ne 3 || ! "$1" =~ '^(pass|fail)$' || ! "$2" =~ '^[0-9a-f]{8}(-[0-9a-f-]+)?$' || ! "$3" =~ '^[0-9a-f]{40}$' ]]; then
   print -u2 "dùng: review-verdict.sh <pass|fail> <task id> <sha đã review>"
   exit 2
 fi
-B="$(git -C "$W" branch --show-current)"
-S="$(git -C "$W" rev-parse HEAD)"
-if [[ "$B" != "agent/${2[1,8]}" ]]; then
-  print -u2 "worktree đang ở '$B', không phải agent/${2[1,8]} của task $2"
+ID8="${2[1,8]}"
+WT="$W"
+if [[ -d "$WT_ROOT/wt-$ID8" && ! -L "$WT_ROOT/wt-$ID8" ]]; then
+  WT="$WT_ROOT/wt-$ID8"
+fi
+B="$(git -C "$WT" branch --show-current)"
+S="$(git -C "$WT" rev-parse HEAD)"
+if [[ "$B" != "agent/$ID8" ]]; then
+  print -u2 "worktree đang ở '$B', không phải agent/$ID8 của task $2"
   exit 2
 fi
 if [[ "$S" != "$3" ]]; then  # full 40-char sha, exact: a prefix can be brute-forced

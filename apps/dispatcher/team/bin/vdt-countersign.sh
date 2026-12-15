@@ -13,7 +13,7 @@ if [[ $# -ne 3 || ! "$1" =~ '^agent/[0-9a-f]{8}$' || ! "$2" =~ '^[0-9a-f]{40}$' 
   print -u2 'dùng: vdt-countersign.sh agent/<8 hex> <40-char sha> "<lý do>"'
   exit 2
 fi
-if [[ ${#3} -lt 5 || ${#3} -gt 200 || ! "$3" =~ '^[A-Za-z0-9 ._:/-]+$' ]]; then
+if [[ ${#3} -lt 5 || ${#3} -gt 200 || ! "$3" =~ '^[A-Za-z0-9 ._:/,+()-]+$' ]]; then
   print -u2 "lý do phải dài 5..200 ký tự ASCII an toàn"
   exit 2
 fi

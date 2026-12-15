@@ -27,7 +27,7 @@ def fence(b, keep, rel, tool='Edit'):
         if n in keep or special.search(n): continue
         add(f'{tool}({rel}/{n})'); add(f'{tool}({rel}/{n}/**)')
 if 'home' in levels: fence(H,{'Developer'},'~')
-if 'dev' in levels: fence(f'{H}/Developer',{'vyductan-agent','vyductan'},'~/Developer')
+if 'dev' in levels: fence(f'{H}/Developer',{'vyductan-agent','vyductan-wt','vyductan'},'~/Developer')
 if 'vy' in levels: fence(f'{H}/Developer/vyductan',{'apps'},'~/Developer/vyductan')
 if 'apps' in levels: fence(f'{H}/Developer/vyductan/apps',{'vyductan.dev'},'~/Developer/vyductan/apps')
 if 'vdt' in levels: fence(f'{H}/Developer/vyductan/apps/vyductan.dev',{'.git'},'~/Developer/vyductan/apps/vyductan.dev')
@@ -42,7 +42,10 @@ if 'git' in levels:
     fence(f'{g}/logs',{'refs'},f'{gr}/logs')
     fence(f'{g}/logs/refs',{'heads'},f'{gr}/logs/refs')
     fence(f'{g}/logs/refs/heads',{'agent'},f'{gr}/logs/refs/heads')
-    fence(f'{g}/worktrees',{'vyductan-agent'},f'{gr}/worktrees')
+    wt_keep={'vyductan-agent'}|{n for n in os.listdir(f'{g}/worktrees') if n.startswith('wt-')}
+    fence(f'{g}/worktrees',wt_keep,f'{gr}/worktrees')
+    for n in ['vyductan-e2e','vyductan-tester']:
+        add(f'Edit({gr}/worktrees/{n})'); add(f'Edit({gr}/worktrees/{n}/**)')
     for n in ['commondir','gitdir','config.worktree','info','hooks']:
         add(f'Edit({gr}/worktrees/vyductan-agent/{n})'); add(f'Edit({gr}/worktrees/vyductan-agent/{n}/**)')
     for n in ['refs/replace','refs/notes','refs/tags','refs/remotes','refs/stash','refs/bisect','refs/original','refs/rewritten','objects/info','objects/pack','modules','shallow','info','hooks','config','config.worktree','commondir']:
@@ -68,12 +71,12 @@ if 'secrets' in levels:
         if f'~/{n}' not in fs['denyRead']: fs['denyRead'].append(f'~/{n}')
     # Other repos and the main checkout: Bash reads only the worktree, the main .git and git's own config.
     if '~/Developer' not in fs['denyRead']: fs['denyRead'].append('~/Developer')
-    for r in ['~/Developer/vyductan-agent','~/Developer/vyductan/apps/vyductan.dev/.git']:
+    for r in ['~/Developer/vyductan-agent','~/Developer/vyductan-wt','~/Developer/vyductan/apps/vyductan.dev/.git']:
         if r not in fs['allowRead']: fs['allowRead'].append(r)
     base['sandbox']['network']['allowedDomains']=[x for x in base['sandbox']['network']['allowedDomains'] if x!='registry.npmjs.org']
     add('Bash(security:*)'); add('Bash(*security find*)'); add('Bash(*security dump*)'); add('Bash(*/security *)')
     # The Read tool is not sandboxed: fence other repos and the main checkout for it too.
-    fence(f'{H}/Developer',{'vyductan-agent','vyductan'},'~/Developer','Read')
+    fence(f'{H}/Developer',{'vyductan-agent','vyductan-wt','vyductan'},'~/Developer','Read')
     fence(f'{H}/Developer/vyductan',{'apps'},'~/Developer/vyductan','Read')
     fence(f'{H}/Developer/vyductan/apps',{'vyductan.dev'},'~/Developer/vyductan/apps','Read')
     fence(f'{H}/Developer/vyductan/apps/vyductan.dev',{'.git'},'~/Developer/vyductan/apps/vyductan.dev','Read')

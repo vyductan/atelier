@@ -27,6 +27,7 @@ def run(wt: Path, tmp: Path, *args: str, env: dict | None = None) -> subprocess.
     # The script has no env overrides (it runs unsandboxed); test a copy with its paths swapped.
     src = (HERE / "review-verdict.sh").read_text()
     src = src.replace("W=/Users/vyductan/Developer/vyductan-agent", f"W={wt}")
+    src = src.replace("WT_ROOT=/Users/vyductan/Developer/vyductan-wt", f"WT_ROOT={tmp / 'wt_root'}")
     src = src.replace("D=/Users/vyductan/.vyductan-team/verdicts", f"D={tmp / 'v'}")
     copy = tmp / "review-verdict.sh"
     copy.write_text(src)
@@ -71,3 +72,24 @@ def test_a_sha_prefix_is_not_enough(wt: Path, tmp_path: Path) -> None:
     sha = subprocess.run(["git", "-C", str(wt), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     r = run(wt, tmp_path, "pass", "49724d86", sha[:12])
     assert r.returncode == 2 and not (tmp_path / "v").exists()
+
+
+def test_parallel_wt_root_verdicts_do_not_collide(wt: Path, tmp_path: Path) -> None:
+    wt_root = tmp_path / "wt_root"
+    shas: dict[str, str] = {}
+    for id8 in ("11111111", "22222222"):
+        w = wt_root / f"wt-{id8}"
+        w.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", "-b", f"agent/{id8}", str(w)], check=True)
+        for k, v in (("user.email", "t@t"), ("user.name", "t")):
+            subprocess.run(["git", "-C", str(w), "config", k, v], check=True)
+        (w / "f").write_text(id8)
+        subprocess.run(["git", "-C", str(w), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(w), "commit", "-qm", id8], check=True)
+        shas[id8] = subprocess.run(["git", "-C", str(w), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+
+    for id8, sha in shas.items():
+        r = run(wt, tmp_path, "pass", f"{id8}-0000-0000-0000-000000000000", sha)
+        assert r.returncode == 0, r.stderr
+        d = json.loads((tmp_path / "v" / f"agent__{id8}.json").read_text())
+        assert (d["branch"], d["sha"], d["verdict"]) == (f"agent/{id8}", sha, "pass")
