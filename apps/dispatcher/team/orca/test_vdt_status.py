@@ -268,6 +268,20 @@ def test_read_latest_cos_report_picks_newest_non_empty_session(
     newest_time = 1_700_000_200.0
     os.utime(tools_only_file, (newest_time, newest_time))
 
+    look_around_file = tmp_path / "look-around.jsonl"
+    look_around_file.write_text(
+        "\n".join(
+            [
+                json.dumps({"type": "custom-title", "customTitle": "Look around"}),
+                json.dumps({"message": {"role": "assistant", "content": [{"type": "text", "text": "I couldn't do the look-around"}]}}),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    look_around_time = 1_700_000_300.0
+    os.utime(look_around_file, (look_around_time, look_around_time))
+
     out = S.read_latest_cos_report(tmp_path)
     assert out == "=== report.jsonl ===\nFinal CoS report"
 

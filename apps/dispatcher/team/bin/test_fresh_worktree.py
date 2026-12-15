@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -36,8 +37,8 @@ def test_fresh_worktree_heals_store_drift_and_removes_untracked_pnpm_store() -> 
 def test_install_deps_matches_shared_store_and_forbids_worktree_store() -> None:
     doc = INSTALL_DEPS.read_text()
     assert "P=~/.vyductan-team/review/pnpm" in doc
-    assert "CI=1 pnpm_config_store_dir=$P/store" in doc
-    assert "--store-dir $P/store" in doc
+    assert re.search(r'CI=1 pnpm_config_store_dir="?\$P/store"?', doc)
+    assert re.search(r'--store-dir "?\$P/store"?', doc)
     assert "Never point `--store-dir` or `pnpm_config_store_dir` inside `$W`" in doc
 
 

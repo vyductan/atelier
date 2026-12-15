@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -67,3 +68,17 @@ def test_refuses_mismatched_review_sha(tmp_path: Path) -> None:
     )
     assert res.returncode == 2
     assert not (tmp_path / "countersign" / "agent__0123abcd.json").exists()
+
+
+def test_countersign_reason_charset_synced_with_cos_bash_gate() -> None:
+    sh_text = (HERE / "vdt-countersign.sh").read_text(encoding="utf-8")
+    hook_text = (HERE.parent / "orca" / "hooks" / "cos-bash-gate.py").read_text(encoding="utf-8")
+
+    sh_match = re.search(r"!\s+\"\$3\"\s+=~\s+'\^(\[[^\]]+\])\+\$'", sh_text)
+    hook_match = re.search(
+        r'COUNTERSIGN_CMD\s*=\s*re\.compile\([\s\S]*?"(\[[^\]]+\])\{5,160\}"\$',
+        hook_text,
+    )
+    assert sh_match is not None, "Could not find reason charset regex in vdt-countersign.sh"
+    assert hook_match is not None, "Could not find COUNTERSIGN_CMD reason charset in cos-bash-gate.py"
+    assert sh_match.group(1) == hook_match.group(1)

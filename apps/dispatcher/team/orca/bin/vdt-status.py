@@ -42,6 +42,7 @@ DEV_WORKTREE = Path.home() / "Developer" / "vyductan-agent"
 WT_ROOT = Path.home() / "Developer" / "vyductan-wt"
 ID8_RE = re.compile(r"^[0-9a-f]{8}$", re.IGNORECASE)
 RUNTIME_PROC_RE = re.compile(r"/team/bin/(vdt_gate\.py|vdt-gate\.sh|e2e-stack\.sh)(?:\s|$)")
+LOOK_AROUND_RE = re.compile(r'"(?:customtitle|agentname)"\s*:\s*"look around"', re.IGNORECASE)
 
 
 def fmt_ts(ms: int | float | None) -> str:
@@ -256,9 +257,12 @@ def read_latest_cos_report(logs_dir: Path | None = None) -> str:
     for path in candidates:
         last_text = ""
         try:
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            raw_text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+        if LOOK_AROUND_RE.search(raw_text):
+            continue
+        lines = raw_text.splitlines()
         for line in lines:
             try:
                 obj = json.loads(line)
