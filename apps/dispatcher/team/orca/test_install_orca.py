@@ -107,6 +107,12 @@ def test_adapted_souls_reflect_parallel_worktrees_and_autonomous_retro() -> None
     assert "vyductan-wt/wt-<id8>" in retro_soul
 
 
+def test_cos_soul_marks_deploy_ready_completed_on_pass_or_cannot() -> None:
+    cos_soul = install_orca.adapt_soul("cos")
+    assert '`DEPLOY READY` + (`TEST: pass` or `TEST: cannot`) -> `status: "completed"`' in cos_soul
+    assert '`DEPLOY READY` + `TEST: cannot` -> `status: "testing"`' not in cos_soul
+
+
 @pytest.mark.parametrize("bot", ["review", "tester", "retro"])
 def test_other_workers_keep_outbox_and_reply_command(bot: str) -> None:
     cfg = install_orca.build_settings(bot, [])

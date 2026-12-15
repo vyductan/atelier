@@ -29,8 +29,7 @@ Find ready `vyductan` tasks with `list_tasks` (`projectSlug: "vyductan"`, `statu
    - If output says `GATE CÒN CHẠY`, wait/re-run `vdt-gate.sh` (up to 3 calls total) to read the final outcome (`DEPLOY READY`, `ĐÃ MERGE`, `CI THẤT BẠI`, `TỪ CHỐI`, or `DEPLOY LỖI`).
    - If `CI THẤT BẠI` or `TỪ CHỐI` due to rebase conflict and rework rounds remain (< 2): brief **Dev** `"REWORK"` in `/Users/vyductan/Developer/vyductan-wt/wt-<id8>` with exact CI failure / PR link or conflict details, then re-run Review -> QA -> Gate. Note: Dev's sandbox cannot pull `origin/main` itself, so a rebase conflict on `agent/<id8>` stops for human rebase (`Triage: ready-for-human`).
 7. Update task with final verdict (`get_task` first, write back complete description + dated comment quoting reports with `> ` + PR URL + merge SHA + decision log path `~/.vyductan-team/gate/audit/agent__<id8>.tsv` or `~/Developer/vyductan-wt/wt-<id8>/.audit/agent__<id8>.tsv`):
-   - `DEPLOY READY` + `TEST: pass` -> `status: "completed"`!
-   - `DEPLOY READY` + `TEST: cannot` -> `status: "testing"`, prepend `Bot-test: cannot (YYYY-MM-DD)` so the person tests what Playwright couldn't!
+   - `DEPLOY READY` + (`TEST: pass` or `TEST: cannot`) -> `status: "completed"`! When QA returned `TEST: cannot`, quote QA's reason in the dated comment and do NOT add `Bot-test:` or ask the owner for manual production checks under **Cần bạn soi** (the owner will report bugs or follow-ups if needed).
    - `ĐÃ MERGE (Vercel đang deploy)` (Vercel still pending) -> `status: "testing"` (include PR URL + merge SHA in comment; do not mark `completed` until Vercel reports `READY`).
    - `DEPLOY LỖI` / exhausted retries / refused -> `status: "todo"`, prepend `Triage: ready-for-human`, explain PR/branch/failure under **Cần bạn soi**.
 8. Post-ship **Retro** + autonomous CoS approval:
