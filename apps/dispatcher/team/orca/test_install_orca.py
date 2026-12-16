@@ -372,3 +372,29 @@ def test_check_workspace_skills_drift_detects_missing_or_stale(
     warnings_raw = install_orca.check_workspace_skills_drift(bots_root=bots_root)
     assert len(warnings_raw) == 1
     assert "retro" in warnings_raw[0] and "install-orca.py" in warnings_raw[0]
+
+
+def test_qa_and_cos_souls_enforce_non_blocking_preexisting_followups() -> None:
+    tester_soul = install_orca.adapt_soul("tester")
+    assert "Blocking vs follow-up rule (do not block on pre-existing `origin/main` bugs):" in tester_soul
+    assert "Do NOT block (`TEST: pass`)" in tester_soul
+    assert "e2e-stack.sh down" in tester_soul
+    assert "e2e-stack.sh` (`origin/main`)" in tester_soul
+    assert "NEVER downgrade a failing stated acceptance criterion to a `Follow-up:` item" in tester_soul
+    assert "under `**Proposals**` prefixed with `Follow-up:`" in tester_soul
+
+    cos_soul = install_orca.adapt_soul("cos")
+    assert "- `TEST: pass` with `Follow-up:` items under `**Proposals**`: proceed straight to step 6 (`vdt-gate.sh`)" in cos_soul
+    assert "dedupe against open `vyductan` tasks" in cos_soul
+    assert "`dueDate: null`" in cos_soul
+    assert "`Source: chief`" in cos_soul
+    assert "**YYYY-MM-DD:** CoS (QA follow-up):" in cos_soul
+
+    compat_cos = install_orca.adapt_soul("cos", qa_bot_name="Tester")
+    followup_lines = [line for line in compat_cos.splitlines() if "Follow-up:" in line]
+    assert len(followup_lines) == 1
+    assert "bug Tester reported" in followup_lines[0]
+    assert "**YYYY-MM-DD:** CoS (Tester follow-up):" in followup_lines[0]
+    assert "Tester's evidence" in followup_lines[0]
+    assert "**QA**" not in compat_cos
+    assert "QA" not in followup_lines[0]
