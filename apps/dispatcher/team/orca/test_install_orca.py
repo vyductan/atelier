@@ -376,7 +376,7 @@ def test_check_workspace_skills_drift_detects_missing_or_stale(
 
 def test_qa_and_cos_souls_enforce_non_blocking_preexisting_followups() -> None:
     tester_soul = install_orca.adapt_soul("tester")
-    assert "Blocking vs follow-up rule (do not block on pre-existing `origin/main` bugs):" in tester_soul
+    assert "**Blocking vs follow-up rule (do not block on pre-existing `origin/main` bugs)**:" in tester_soul
     assert "Do NOT block (`TEST: pass`)" in tester_soul
     assert "e2e-stack.sh down" in tester_soul
     assert "e2e-stack.sh` (`origin/main`)" in tester_soul
@@ -398,3 +398,22 @@ def test_qa_and_cos_souls_enforce_non_blocking_preexisting_followups() -> None:
     assert "Tester's evidence" in followup_lines[0]
     assert "**QA**" not in compat_cos
     assert "QA" not in followup_lines[0]
+
+
+def test_tester_settings_and_soul_support_interactive_vdt_qa_browser() -> None:
+    cfg = install_orca.build_settings("tester", [])
+    sb = cfg["sandbox"]
+    assert (
+        f"/bin/zsh -f {install_orca.TEAM}/bin/vdt-qa-browser.sh *"
+        in sb["excludedCommands"]
+    )
+    assert "~/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-qa-browser.sh" in sb["filesystem"]["allowRead"]
+
+    tester_soul = install_orca.adapt_soul("tester")
+    assert "vdt-qa-browser.sh" in tester_soul
+    assert ":3112" in tester_soul
+    assert "screenshot --annotate" in tester_soul
+    assert "AGENT_BROWSER_PAGE_CONTENT" in tester_soul
+    assert "Playwright fallback (optional)" in tester_soul
+    assert "**Blocking vs follow-up rule (do not block on pre-existing `origin/main` bugs)**:" in tester_soul
+    assert "e2e-stack.sh` (`origin/main`)" in tester_soul

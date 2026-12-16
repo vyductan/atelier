@@ -12,7 +12,8 @@
 #   - origin/main mode: pinned to origin/main (post-deploy testing).
 #   - branch mode: validates Review `pass` verdict + `vdt_gate.py` allowlist/regular-file checks
 #     + identical `pnpm-lock.yaml` BEFORE checking out the commit or running `pnpm install`.
-# The Tester's own scenarios run in its sandbox and reach :3100 app and :3111 sandboxed Chromium.
+# The Tester's own scenarios and `vdt-qa-browser.sh` run outside its sandbox and reach :3100 app,
+# :3111 Playwright ws, and :3112 signed-in Chromium CDP.
 emulate -L zsh
 setopt pipe_fail
 umask 077  # logs, pid files, the browser's config and the generated Playwright config: owner only
@@ -22,6 +23,7 @@ SRV=/Users/vyductan/Developer/vyductan-e2e
 TST=/Users/vyductan/Developer/vyductan-tester
 RUN=/Users/vyductan/.vyductan-team/e2e-stack
 GATE_PY=${0:A:h}/vdt_gate.py
+AGENT_BROWSER=/Applications/Orca.app/Contents/Resources/agent-browser-darwin-arm64
 LOCK_DIR=$RUN/qa.lock.d
 LOCK_WAIT_S=900
 LOCK_STALE_S=1200
@@ -92,17 +94,21 @@ acquire_lock() {
 
 stop() {
   local f p
+  if [[ -x $AGENT_BROWSER && -d $RUN/ab-home ]]; then
+    HOME=$RUN/ab-home TMPDIR=$RUN/ab-home/tmp AGENT_BROWSER_NO_VERSION_CHECK=1 \
+      "$AGENT_BROWSER" --namespace vdt-qa --session qa close >/dev/null 2>&1 || true
+  fi
   for f in $RUN/app.pid $RUN/browser.pid; do
     [[ -f $f && ! -L $f ]] || continue
     p=$(<$f)
     [[ $p =~ '^[0-9]+$' ]] && { pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null }
     rm -f -- $f
   done
-  for p in 3100 3111; do
+  for p in 3100 3111 3112; do
     lsof -ti tcp:$p -sTCP:LISTEN | xargs kill 2>/dev/null
   done
   for p in {1..20}; do
-    lsof -ti tcp:3100,3111 -sTCP:LISTEN >/dev/null || return 0
+    lsof -ti tcp:3100,3111,3112 -sTCP:LISTEN >/dev/null || return 0
     sleep 0.5
   done
   return 0
@@ -136,6 +142,12 @@ doctor() {
     print "OK: playwright cache present"
   else
     print -u2 "FAIL: missing /Users/vyductan/Library/Caches/ms-playwright"
+    fail=1
+  fi
+  if [[ -x $AGENT_BROWSER ]]; then
+    print "OK: agent-browser present ($AGENT_BROWSER)"
+  else
+    print -u2 "FAIL: missing $AGENT_BROWSER"
     fail=1
   fi
   if [[ -d $REPO ]]; then
@@ -206,6 +218,8 @@ FIX=$TST/apps/e2e/scenarios/_botfix
 WSPATH=$(uuidgen | tr A-Z a-z)
 [[ -L $BOT || -L $FIX ]] && { print -u2 "_bot/_botfix là symlink — dừng"; exit 1 }
 [[ -d $BOT ]] || mkdir $BOT
+[[ -L $BOT/.results || -L $BOT/.results/screenshots ]] && { print -u2 "_bot/.results là symlink — dừng"; exit 1 }
+mkdir -p $BOT/.results/screenshots || exit 1
 rm -rf -- $FIX && mkdir $FIX || exit 1
 cp -R $TST/apps/e2e/fixtures $FIX/fixtures && cp $TST/apps/e2e/env.ts $FIX/env.ts || exit 1
 cat > $FIX/fixtures/db.ts <<'TS'
@@ -291,19 +305,37 @@ cat > $RUN/browser.sb <<SB
 (allow network-outbound (remote ip "localhost:3100"))
 SB
 cat > $RUN/browser-server.mjs <<'JS'
+import { createHmac } from "node:crypto";
+
 const { chromium } = await import(process.env.PW_CORE);
+const hostRules = "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1";
 const server = await chromium.launchServer({
   host: "127.0.0.1", port: 3111, wsPath: process.env.WSPATH, headless: true,
-  args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"],
+  args: [hostRules],
 });
+const cdpContext = await chromium.launchPersistentContext(process.env.CDP_PROFILE, {
+  headless: true,
+  viewport: { width: 1280, height: 720 },
+  args: ["--remote-debugging-port=3112", "--remote-debugging-address=127.0.0.1", hostRules],
+});
+const token = "e2e-session-token-tan";
+const signature = createHmac("sha256", process.env.E2E_AUTH_SECRET)
+  .update(token)
+  .digest("base64");
+const cookieValue = encodeURIComponent(`${token}.${signature}`);
+await cdpContext.addCookies([
+  { name: "better-auth.session_token", value: cookieValue, url: "http://localhost:3100", httpOnly: true, sameSite: "Lax" },
+  { name: "better-auth.session_token", value: cookieValue, url: "http://127.0.0.1:3100", httpOnly: true, sameSite: "Lax" },
+]);
+if (cdpContext.pages().length === 0) await cdpContext.newPage();
 console.log("Listening");
 JS
-rm -rf -- $RUN/browser-home && mkdir -p $RUN/browser-home/tmp
-(HOME=$RUN/browser-home TMPDIR=$RUN/browser-home/tmp WSPATH=$WSPATH PLAYWRIGHT_BROWSERS_PATH=/Users/vyductan/Library/Caches/ms-playwright PW_CORE=${PWCORE[1]} nohup sandbox-exec -f $RUN/browser.sb ${$(command -v node):A} $RUN/browser-server.mjs > $RUN/browser.log 2>&1 & print $! > $RUN/browser.pid)
+rm -rf -- $RUN/browser-home $RUN/ab-home && mkdir -p $RUN/browser-home/tmp $RUN/browser-home/cdp-profile $RUN/ab-home/tmp
+(HOME=$RUN/browser-home TMPDIR=$RUN/browser-home/tmp CDP_PROFILE=$RUN/browser-home/cdp-profile E2E_AUTH_SECRET=$SECRET WSPATH=$WSPATH PLAYWRIGHT_BROWSERS_PATH=/Users/vyductan/Library/Caches/ms-playwright PW_CORE=${PWCORE[1]} nohup sandbox-exec -f $RUN/browser.sb ${$(command -v node):A} $RUN/browser-server.mjs > $RUN/browser.log 2>&1 & print $! > $RUN/browser.pid)
 
 for i in {1..90}; do
   code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/sign-in)
-  [[ $code == 200 ]] && grep -q Listening $RUN/browser.log && { LOCK_HELD=0; print "e2e stack: ready (app :3100, browser on :3111, DB reset, $LABEL); config: scenarios/_botfix/playwright.config.ts"; exit 0 }
+  [[ $code == 200 ]] && grep -q Listening $RUN/browser.log && curl -sf http://127.0.0.1:3112/json/version >/dev/null && { LOCK_HELD=0; print "e2e stack: ready (app :3100, browser ws :3111, cdp :3112 signed-in, DB reset, $LABEL); interactive: vdt-qa-browser.sh; playwright: scenarios/_botfix/playwright.config.ts"; exit 0 }
   sleep 2
 done
 print -u2 "e2e stack: chưa lên sau 180s (xem $RUN/app.log, $RUN/browser.log)"

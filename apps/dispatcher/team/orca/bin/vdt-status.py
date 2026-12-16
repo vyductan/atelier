@@ -42,7 +42,9 @@ DEV_WORKTREE = Path.home() / "Developer" / "vyductan-agent"
 WT_ROOT = Path.home() / "Developer" / "vyductan-wt"
 ID8_RE = re.compile(r"^[0-9a-f]{8}$", re.IGNORECASE)
 TASK_SUBJECT_RE = re.compile(r"^Task\s+([0-9a-f]{8})\b", re.IGNORECASE)
-RUNTIME_PROC_RE = re.compile(r"/team/bin/(vdt_gate\.py|vdt-gate\.sh|e2e-stack\.sh)(?:\s|$)")
+RUNTIME_PROC_RE = re.compile(
+    r"/team/bin/(vdt_gate\.py|vdt-gate\.sh|e2e-stack\.sh|vdt-qa-browser\.sh|vdt_qa_browser\.py)(?:\s|$)"
+)
 LOOK_AROUND_RE = re.compile(r'"(?:customtitle|agentname)"\s*:\s*"look around"', re.IGNORECASE)
 
 
@@ -300,9 +302,9 @@ def parse_runtime_procs(ps_out: str) -> list[str]:
 def collect_runtime_lines() -> list[str]:
     rc_ps, ps_out, _ = run_cmd(["ps", "-Ao", "pid=,command="])
     pids = parse_runtime_procs(ps_out) if rc_ps == 0 else []
-    rc_lsof, lsof_out, _ = run_cmd(["lsof", "-ti", "tcp:3100,3111", "-sTCP:LISTEN"])
+    rc_lsof, lsof_out, _ = run_cmd(["lsof", "-ti", "tcp:3100,3111,3112", "-sTCP:LISTEN"])
     ports = lsof_out.splitlines() if rc_lsof == 0 and lsof_out else []
-    return [f"Runtime: procs={pids or ['-']} ports_3100_3111={ports or ['free']}"]
+    return [f"Runtime: procs={pids or ['-']} ports_3100_3112={ports or ['free']}"]
 
 
 def read_latest_cos_report(logs_dir: Path | None = None) -> str:

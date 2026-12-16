@@ -118,6 +118,7 @@
       "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh branch *",
       "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh down",
       "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/tester-verdict.sh *",
+      "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-qa-browser.sh *",
       "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/orca/bin/orca-reply.sh tester *"
     ],
     "filesystem": {
@@ -144,7 +145,8 @@
         "~/Developer/vyductan-tester",
         "~/Developer/vyductan/apps/vyductan.dev/.git",
         "~/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh",
-        "~/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/tester-verdict.sh"
+        "~/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/tester-verdict.sh",
+        "~/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-qa-browser.sh"
       ],
       "denyWrite": [
         "~/.vyductan-team/tester/.claude",

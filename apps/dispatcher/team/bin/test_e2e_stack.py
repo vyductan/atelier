@@ -21,6 +21,10 @@ def test_e2e_stack_has_kiri_doctor_and_admin_env() -> None:
     assert "LOCK_DIR=$RUN/qa.lock.d" in text
     assert "pnpm -s db:stop" in text
     assert "RAYON_NUM_THREADS=4 TOKIO_WORKER_THREADS=4" in text
+    assert "AGENT_BROWSER=/Applications/Orca.app/Contents/Resources/agent-browser-darwin-arm64" in text
+    assert "--remote-debugging-port=3112" in text
+    assert "better-auth.session_token" in text
+    assert "for p in 3100 3111 3112; do" in text
 
 
 def test_e2e_stack_lease_lock_down_and_stale_reclaim(tmp_path: Path) -> None:

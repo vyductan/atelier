@@ -214,9 +214,10 @@ def test_parse_runtime_procs_ignores_pytest_and_matches_real_scripts() -> None:
             "99900 python3 /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/orca/bin/vdt-status.py",
             "101 /usr/bin/python3 /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt_gate.py",
             "202 /bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh branch",
+            "303 /bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-qa-browser.sh snapshot -i",
         ]
     )
-    assert S.parse_runtime_procs(sample) == ["101:vdt_gate.py", "202:e2e-stack.sh"]
+    assert S.parse_runtime_procs(sample) == ["101:vdt_gate.py", "202:e2e-stack.sh", "303:vdt-qa-browser.sh"]
 
 
 def test_read_latest_cos_report_picks_newest_non_empty_session(
