@@ -428,3 +428,14 @@ def test_tester_settings_and_soul_support_interactive_vdt_qa_browser() -> None:
     assert len(mode2_followup_lines) == 1
     assert "If Tester also reported verified `Follow-up:` items" in mode2_followup_lines[0]
     assert "QA" not in mode2_followup_lines[0]
+
+
+def test_cos_soul_uses_progress_based_rework_policy_with_5_round_fuse() -> None:
+    cos_soul = install_orca.adapt_soul("cos")
+    assert "max 2 rework rounds" not in cos_soul
+    assert "1/3" not in cos_soul
+    assert "progress-based rework policy" in cos_soul
+    assert "max 5 rework rounds per task per run" in cos_soul
+    assert "repeats 2 times in a row without progress" in cos_soul
+    assert "rework rounds < 5" in cos_soul
+
