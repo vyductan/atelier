@@ -124,6 +124,15 @@ def test_cos_soul_documents_vdt_bot_item_needs_you_scope() -> None:
     assert "never call `orca bot item` directly" in cos_soul
 
 
+def test_cos_and_dev_skill_cap_concurrent_builds() -> None:
+    cos_soul = install_orca.adapt_soul("cos")
+    assert "max 2 concurrent `Dev` tasks" in cos_soul
+    assert "at most 1 task requiring `next build`" in cos_soul
+
+    own_skill = (install_orca.TEAM / "skills" / "dev" / "own-the-item" / "SKILL.md").read_text()
+    assert "RAYON_NUM_THREADS=4 TOKIO_WORKER_THREADS=4" in own_skill
+
+
 @pytest.mark.parametrize("bot", ["review", "tester", "retro"])
 def test_other_workers_keep_outbox_and_reply_command(bot: str) -> None:
     cfg = install_orca.build_settings(bot, [])

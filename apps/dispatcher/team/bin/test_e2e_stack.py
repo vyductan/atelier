@@ -19,6 +19,8 @@ def test_e2e_stack_has_kiri_doctor_and_admin_env() -> None:
     assert "1:doctor)" in text
     assert "ADMIN_EMAIL_ADDRESS=e2e@vyductan.test" in text
     assert "LOCK_DIR=$RUN/qa.lock.d" in text
+    assert "pnpm -s db:stop" in text
+    assert "RAYON_NUM_THREADS=4 TOKIO_WORKER_THREADS=4" in text
 
 
 def test_e2e_stack_lease_lock_down_and_stale_reclaim(tmp_path: Path) -> None:
@@ -28,6 +30,7 @@ def test_e2e_stack_lease_lock_down_and_stale_reclaim(tmp_path: Path) -> None:
     run_dir = tmp_path / "run"
     src = E2E_STACK.read_text(encoding="utf-8")
     src = src.replace("RUN=/Users/vyductan/.vyductan-team/e2e-stack", f"RUN={run_dir}")
+    src = src.replace("SRV=/Users/vyductan/Developer/vyductan-e2e", f"SRV={tmp_path / 'srv'}")
     src = src.replace("LOCK_WAIT_S=900", "LOCK_WAIT_S=1")
     src = src.replace("LOCK_STALE_S=1200", "LOCK_STALE_S=1")
     src = src.replace("LOCK_GRACE_S=180", "LOCK_GRACE_S=1")
@@ -61,6 +64,44 @@ def test_e2e_stack_lease_lock_down_and_stale_reclaim(tmp_path: Path) -> None:
     r_down = subprocess.run(["zsh", "-f", str(copy), "down"], capture_output=True, text=True, check=False)
     assert r_down.returncode == 0
     assert not (run_dir / "qa.lock.d").exists()
+
+
+def test_e2e_stack_down_stops_only_srv_e2e_db(tmp_path: Path) -> None:
+    if shutil.which("zsh") is None:
+        pytest.skip("zsh not installed")
+
+    run_dir = tmp_path / "run"
+    srv_dir = tmp_path / "srv"
+    e2e_dir = srv_dir / "apps" / "e2e"
+    e2e_dir.mkdir(parents=True)
+    fake_bin = tmp_path / "fake_bin"
+    fake_bin.mkdir()
+    calls_log = tmp_path / "pnpm-calls.log"
+
+    (fake_bin / "docker").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (fake_bin / "lsof").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    (fake_bin / "pkill").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (fake_bin / "pnpm").write_text(
+        f'#!/bin/sh\nprintf "%s|%s\\n" "$PWD" "$*" >> "{calls_log}"\n',
+        encoding="utf-8",
+    )
+    for shim in ("docker", "lsof", "pkill", "pnpm"):
+        (fake_bin / shim).chmod(0o755)
+
+    src = E2E_STACK.read_text(encoding="utf-8")
+    src = src.replace(
+        "export PATH=/Users/vyductan/.kiri/bin:/Users/vyductan/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        f"export PATH={fake_bin}:/usr/bin:/bin",
+    )
+    src = src.replace("RUN=/Users/vyductan/.vyductan-team/e2e-stack", f"RUN={run_dir}")
+    src = src.replace("SRV=/Users/vyductan/Developer/vyductan-e2e", f"SRV={srv_dir}")
+    copy = tmp_path / "e2e-stack.sh"
+    copy.write_text(src, encoding="utf-8")
+
+    res = subprocess.run(["zsh", "-f", str(copy), "down"], capture_output=True, text=True, check=False)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "e2e stack: stopped" in res.stdout
+    assert calls_log.read_text(encoding="utf-8").splitlines() == [f"{e2e_dir.resolve()}|-s db:stop"]
 
 
 def test_team_shell_scripts_syntax() -> None:

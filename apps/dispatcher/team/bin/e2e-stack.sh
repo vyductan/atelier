@@ -108,6 +108,12 @@ stop() {
   return 0
 }
 
+stop_e2e_db() {
+  if [[ -d $SRV/apps/e2e ]] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    (cd $SRV/apps/e2e && pnpm -s db:stop >> $RUN/db.log 2>&1) || true
+  fi
+}
+
 doctor() {
   local fail=0 mgr="none"
   command -v kiri >/dev/null 2>&1 && mgr="kiri"
@@ -160,7 +166,7 @@ TARGET_SHA=""
 case "$#:${1:-}" in
   0:) ;;
   1:doctor) doctor; exit $? ;;
-  1:down) stop; rm -rf -- "$LOCK_DIR"; print "e2e stack: stopped"; exit 0 ;;
+  1:down) stop; stop_e2e_db; rm -rf -- "$LOCK_DIR"; print "e2e stack: stopped"; exit 0 ;;
   3:branch)
     TARGET_BRANCH=${2:-}
     TARGET_SHA=${3:-}
@@ -261,7 +267,7 @@ PUB=$(key PUBLISHABLE_KEY) SVC=$(key SECRET_KEY) JWT=$(key JWT_SECRET)
 [[ -n $PUB && -n $SVC && -n $JWT ]] || { print -u2 "không đọc được key từ supabase status"; exit 1 }
 DB=postgresql://postgres:postgres@127.0.0.1:55422/postgres
 SECRET=e2e-auth-secret-not-used-anywhere-else-0000
-(cd $SRV/apps/web && CI=1 PORT=3100 NEXT_DIST_DIR=.next-e2e SUPABASE_DATABASE_URL=$DB SUPABASE_DATABASE_URL_NON_POOLING=$DB \
+(cd $SRV/apps/web && CI=1 RAYON_NUM_THREADS=4 TOKIO_WORKER_THREADS=4 PORT=3100 NEXT_DIST_DIR=.next-e2e SUPABASE_DATABASE_URL=$DB SUPABASE_DATABASE_URL_NON_POOLING=$DB \
   NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:55421 NEXT_PUBLIC_SUPABASE_ANON_KEY=$PUB \
   SUPABASE_SERVICE_ROLE_KEY=$SVC \
   SUPABASE_JWT_SECRET=$JWT \

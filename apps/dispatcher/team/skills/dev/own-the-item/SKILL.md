@@ -21,6 +21,7 @@ Your branch (`agent/<id8>`) is code-ready when ALL of these hold on its latest c
    - Touched `apps/web`: `pnpm -F web lint`, `pnpm -F web typecheck`, `CI=1 pnpm -F web test:run`
    - Touched `@acme/ui`: `pnpm -F @acme/ui lint`, `pnpm -F @acme/ui typecheck`, `CI=1 pnpm -F @acme/ui test:unit`
    - Touched `@acme/eslint-config`: `node --test @acme/eslint-config/rules/*.test.ts`
+   - Do **NOT** run `pnpm -F web build` for routine tasks (`typecheck` + `lint` + `vitest` is the local CI-parity gate; GitHub Actions/Vercel runs the full build). Run `next build` ONLY when the brief specifically targets build warnings/errors, SSR/RSC build output, or bundling, and always with `RAYON_NUM_THREADS=4 TOKIO_WORKER_THREADS=4`.
 4. Diff audit (`laziness-protocol` + `no-comments`): only files allowed by your soul's `Scope & hard boundaries`, no unused helpers/logs/commented-out code, and zero unrequested changes.
 
 ## Decision log (`.audit/`)
