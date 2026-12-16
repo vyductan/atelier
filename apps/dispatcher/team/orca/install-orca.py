@@ -129,9 +129,14 @@ def build_settings(bot: str, plugins: list[str]) -> dict:
         team_names = {"gate", "verdicts", "countersign", "e2e-stack", "review", "tester", "retro", "cos", "intake", "ops"}
         if team_root.is_dir():
             team_names |= {p.name for p in team_root.iterdir() if not special.search(p.name)}
-        dev_names = {"install.log", ".claude", "runs", ".mcp.json"}
+        ephemeral_dev_log = re.compile(r"^install-[0-9a-f]{8}\.log\Z")
+        dev_names = {"install.log", "git-worktree.lock", ".claude", "runs", ".mcp.json"}
         if dev_root.is_dir():
-            dev_names |= {p.name for p in dev_root.iterdir() if not special.search(p.name)}
+            dev_names |= {
+                p.name
+                for p in dev_root.iterdir()
+                if not special.search(p.name) and not ephemeral_dev_log.match(p.name)
+            }
 
         sub_fences = [f"~/.vyductan-team/{n}" for n in sorted(team_names - {"dev"})] + [
             f"~/.vyductan-team/dev/{n}" for n in sorted(dev_names - {"outbox"})
@@ -348,7 +353,7 @@ def adapt_soul(
     if bot == "cos":
         swap(
             "- You never edit files or run shell commands. Your working folder blocks both.",
-            "- You never edit files. Your shell runs only `orca orchestration ...`, `vdt-gate.sh`, `vdt-countersign.sh`, and `vdt-night.sh` below; a hook refuses anything else.",
+            "- You never edit files. Your shell runs only `orca orchestration ...`, `vdt-gate.sh`, `vdt-countersign.sh`, `vdt-night.sh`, and `vdt-bot-item.sh` below; a hook refuses anything else.",
         )
         swap(text[text.index("- **The same bot more than once"):text.index("## Handing work to Dev")], HANDOFF)
         swap(" Every `coordinate_bots` call passes `in_my_folder: false`.", "")
@@ -389,6 +394,13 @@ HANDOFF = """- You run in Orca. Your Bash is limited by `cos-bash-gate.py` to th
     `/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-night.sh check`
   - Mark tonight's `vyductan` night flag done (mandatory at the end of every scheduled 20:00 run):
     `/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-night.sh done`
+  - Surface **Needs you** owner decisions in Orca UI (use **ONLY** when the owner must make a decision: `Plan: proposed`, `blocked`, `DEPLOY LỖI`, `Triage: needs-info`, or human escalations — NEVER for routine tasks; `vyductan.dev` Tasks remains the single source of truth; never call `orca bot item` directly):
+    ```
+    /bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/orca/bin/vdt-bot-item.sh <<'ITEM'
+    {"action": "add", "title": "<short summary>", "links": ["https://www.vyductan.dev/projects/vyductan?task=<uuid>"], "json": true}
+    ITEM
+    ```
+    Then move that item to `needs-you` with quick-reply choices (`"action": "set"`, `"id": "<item-id>"`, `"status": "needs-you"`, `"comment": "<context>"`, `"questions": [{"ask": "<question?>", "options": ["Choice A | detail", "Choice B"], "recommended": 1}]`), and close resolved items with `"action": "done"` or `"action": "cancel"` (`"list"` / `"show"` inspect items).
 
 """
 

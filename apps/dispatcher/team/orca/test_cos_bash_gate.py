@@ -26,6 +26,7 @@ VDT_COUNTERSIGN = (
     'agent/0123abcd 0123456789abcdef0123456789abcdef01234567 "old test asserted buggy behavior"'
 )
 VDT_NIGHT = "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-night.sh"
+VDT_BOT_ITEM = "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/orca/bin/vdt-bot-item.sh <<'ITEM'"
 
 
 @pytest.mark.parametrize("command", [
@@ -37,6 +38,8 @@ VDT_NIGHT = "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/di
     VDT_COUNTERSIGN.replace("old test asserted buggy behavior", "additions only (+406 -0), Review approved"),
     VDT_NIGHT + " check",
     VDT_NIGHT + " done",
+    VDT_BOT_ITEM + '\n{"action": "list", "json": true}\nITEM',
+    VDT_BOT_ITEM + '\n{\n  "action": "set",\n  "id": 12,\n  "status": "needs-you",\n  "comment": "Text with $HOME, `ticks`, \\"quotes\\", Tiếng Việt"\n}\nITEM',
     SEND + "\nNEW task 0690532a\nBody with $HOME, `ticks`; && | > < (parens) \"quotes' and \\ stays literal\nBRIEF",
     SEND.replace("bot:Dev", "bot:Review").replace("handoff", "question") + "\nx\nBRIEF",
     SEND.replace("bot:Dev", "bot:Tester").replace("Task 0690532a", "Test branch 0690532a") + "\nx\nBRIEF",
@@ -90,6 +93,14 @@ def test_allowed(command: str) -> None:
     SEND.replace("Task 0690532a", "Task \" ; rm -rf ~ ; \"") + "\nx\nBRIEF",
     SEND.replace("Task 0690532a", "it's") + "\nx\nBRIEF",
     SEND.replace("--chat new ", "") + "\nx\nBRIEF",
+    "orca bot item list",
+    'orca bot item add --title "x"',
+    VDT_BOT_ITEM.replace(" <<'ITEM'", " --bot CoS <<'ITEM'") + '\n{"action": "list"}\nITEM',
+    VDT_BOT_ITEM.replace("'ITEM'", "ITEM") + '\n{"action": "list"}\nITEM',
+    VDT_BOT_ITEM + '\n{"action": "list"}\nITEM\nrm -rf ~',
+    VDT_BOT_ITEM + '\n{"action": "list"}\nITEM\nmore\nITEM',
+    VDT_BOT_ITEM + '; id\n{"action": "list"}\nITEM',
+    'ORCA_PAIRING_CODE=x ' + VDT_BOT_ITEM + '\n{"action": "list"}\nITEM',
 ])
 def test_refused(command: str) -> None:
     assert gate.verdict(command) is not None
@@ -103,4 +114,5 @@ def test_hook_exit_codes() -> None:
     assert run({"tool_name": "Bash", "tool_input": {"command": "ls"}}).returncode == 2
     assert run({"tool_name": "Bash", "tool_input": {"command": "orca orchestration inbox"}}).returncode == 0
     assert run({"tool_name": "Bash", "tool_input": {"command": VDT_GATE}}).returncode == 0
+    assert run({"tool_name": "Bash", "tool_input": {"command": VDT_BOT_ITEM + '\n{"action":"list"}\nITEM'}}).returncode == 0
     assert run({"tool_name": "Read", "tool_input": {"file_path": "/etc/hosts"}}).returncode == 0

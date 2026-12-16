@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """PreToolUse hook for CoS on Orca: its Bash runs only allowed `orca orchestration`,
-`vdt-gate.sh`, `vdt-countersign.sh`, or `vdt-night.sh` commands.
+`vdt-gate.sh`, `vdt-countersign.sh`, `vdt-night.sh`, or `vdt-bot-item.sh` commands.
 
 Fixed grammar, not a blocklist: every command must match one exact pattern with no
 unexpected quotes, escapes, chaining, or path overrides. Exit 2 with reason on stderr refuses.
@@ -26,11 +26,15 @@ OPENER = re.compile(
     r"^orca orchestration send --to bot:(?:Dev|Review|Tester|QA|Retro) --type (?:handoff|question) --chat new"
     r' --subject "[A-Za-z0-9 ._:-]{1,80}" --body-file - <<' r"'BRIEF'$"
 )
+BOT_ITEM_OPENER = re.compile(
+    r"^/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/orca/bin/vdt-bot-item\.sh <<'ITEM'$"
+)
 FORMS = (
     "CoS's shell runs only: `orca orchestration check [--wait] [--timeout-ms N]`, `orca orchestration inbox`, "
     "`/bin/zsh -f .../team/bin/vdt-gate.sh`, "
     '`/bin/zsh -f .../team/bin/vdt-countersign.sh agent/<8 hex> <sha40> "<reason>"`, '
     "`/bin/zsh -f .../team/bin/vdt-night.sh <check|done>`, "
+    "`/bin/zsh -f .../team/orca/bin/vdt-bot-item.sh <<'ITEM' ... ITEM`, "
     "or `orca orchestration send --to bot:<Dev|Review|QA|Tester|Retro> --type <handoff|question> --chat new "
     '--subject "<words>" --body-file - <<\'BRIEF\' ... BRIEF`'
 )
@@ -46,12 +50,16 @@ def verdict(command: str) -> str | None:
     ):
         return None
     lines = command.split("\n")
-    if not OPENER.match(lines[0]):
+    if OPENER.match(lines[0]):
+        delim = "BRIEF"
+    elif BOT_ITEM_OPENER.match(lines[0]):
+        delim = "ITEM"
+    else:
         return FORMS
-    if len(lines) < 3 or lines[-1] != "BRIEF":
-        return "the heredoc must end with a line holding only BRIEF, and nothing may follow it."
-    if "BRIEF" in lines[1:-1]:
-        return "the body may not contain a line holding only BRIEF."
+    if len(lines) < 3 or lines[-1] != delim:
+        return f"the heredoc must end with a line holding only {delim}, and nothing may follow it."
+    if delim in lines[1:-1]:
+        return f"the body may not contain a line holding only {delim}."
     return None
 
 

@@ -22,6 +22,7 @@ def test_dev_settings_subfences_vyductan_team_for_outbox(
     dev_root = team_root / "dev"
     (dev_root / "outbox").mkdir(parents=True)
     (dev_root / "install.log").write_text("log\n")
+    (dev_root / "install-deadbeef.log").write_text("ephemeral\n")
     (team_root / "custom-sibling").mkdir()
 
     monkeypatch.setattr(install_orca, "HOME", tmp_path)
@@ -51,6 +52,7 @@ def test_dev_settings_subfences_vyductan_team_for_outbox(
         "~/.vyductan-team/retro",
         "~/.vyductan-team/e2e-stack",
         "~/.vyductan-team/custom-sibling",
+        "~/.vyductan-team/dev/git-worktree.lock",
         "~/.vyductan-team/dev/install.log",
     )
     for sub in expected_protected:
@@ -70,6 +72,8 @@ def test_dev_settings_subfences_vyductan_team_for_outbox(
     assert "~/Developer/vyductan-wt" in fs["allowWrite"]
     assert "Edit(~/.vyductan-team/dev/outbox)" not in deny
     assert "Read(~/.vyductan-team/dev/outbox)" not in deny
+    assert "~/.vyductan-team/dev/install-deadbeef.log" not in fs["denyRead"]
+    assert "Read(~/.vyductan-team/dev/install-deadbeef.log)" not in deny
 
 
 def test_parallel_wt_root_and_isolation_rules_in_dev_review_retro() -> None:
@@ -111,6 +115,13 @@ def test_cos_soul_marks_deploy_ready_completed_on_pass_or_cannot() -> None:
     cos_soul = install_orca.adapt_soul("cos")
     assert '`DEPLOY READY` + (`TEST: pass` or `TEST: cannot`) -> `status: "completed"`' in cos_soul
     assert '`DEPLOY READY` + `TEST: cannot` -> `status: "testing"`' not in cos_soul
+
+
+def test_cos_soul_documents_vdt_bot_item_needs_you_scope() -> None:
+    cos_soul = install_orca.adapt_soul("cos")
+    assert "vdt-bot-item.sh" in cos_soul
+    assert "**Needs you**" in cos_soul
+    assert "never call `orca bot item` directly" in cos_soul
 
 
 @pytest.mark.parametrize("bot", ["review", "tester", "retro"])

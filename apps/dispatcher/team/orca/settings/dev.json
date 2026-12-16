@@ -1680,6 +1680,10 @@
       "Edit(~/.vyductan-team/dev/.mcp.json/**)",
       "Read(~/.vyductan-team/dev/.mcp.json)",
       "Read(~/.vyductan-team/dev/.mcp.json/**)",
+      "Edit(~/.vyductan-team/dev/git-worktree.lock)",
+      "Edit(~/.vyductan-team/dev/git-worktree.lock/**)",
+      "Read(~/.vyductan-team/dev/git-worktree.lock)",
+      "Read(~/.vyductan-team/dev/git-worktree.lock/**)",
       "Edit(~/.vyductan-team/dev/install.log)",
       "Edit(~/.vyductan-team/dev/install.log/**)",
       "Read(~/.vyductan-team/dev/install.log)",
@@ -1757,6 +1761,7 @@
         "~/.vyductan-team/verdicts",
         "~/.vyductan-team/dev/.claude",
         "~/.vyductan-team/dev/.mcp.json",
+        "~/.vyductan-team/dev/git-worktree.lock",
         "~/.vyductan-team/dev/install.log",
         "~/.vyductan-team/dev/runs"
       ],
@@ -1784,6 +1789,7 @@
         "~/.vyductan-team/verdicts",
         "~/.vyductan-team/dev/.claude",
         "~/.vyductan-team/dev/.mcp.json",
+        "~/.vyductan-team/dev/git-worktree.lock",
         "~/.vyductan-team/dev/install.log",
         "~/.vyductan-team/dev/runs"
       ]

@@ -233,6 +233,8 @@ def test_per_task_worktrees_run_independently_and_guard_duplicates(temp_worktree
     dup = _run_fresh_worktree(temp_worktree_env, "1111aaaa", mock_pnpm=True)
     assert dup.returncode == 3
     assert "already exists" in dup.stdout
+    assert (temp_worktree_env["dev_run"] / "runs" / "install-1111aaaa.log").is_file()
+    assert not (temp_worktree_env["dev_run"] / "install-1111aaaa.log").exists()
 
 
 @pytest.mark.parametrize("bad_arg", ["../bad", "123", "a b", "1111aaaz"])

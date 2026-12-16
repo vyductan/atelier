@@ -220,8 +220,8 @@ fi
 STAMP="$WT/node_modules/.dev-lock-$LOCK_SHA"
 if [[ ! -e "$STAMP" ]] || ! /usr/bin/grep -qF "$STORE_DIR/v11" "$WT/node_modules/.modules.yaml" 2>/dev/null; then
   INSTALL_LOG="$DEV_RUN/install.log"
-  [[ -n "$ID8" ]] && INSTALL_LOG="$DEV_RUN/install-$ID8.log"
-  /bin/mkdir -p "$DEV_RUN" "$REVIEW_PNPM/cache" "$REVIEW_PNPM/state" "$REVIEW_PNPM/data" "$STORE_DIR"
+  [[ -n "$ID8" ]] && INSTALL_LOG="$DEV_RUN/runs/install-$ID8.log"
+  /bin/mkdir -p "$DEV_RUN/runs" "$REVIEW_PNPM/cache" "$REVIEW_PNPM/state" "$REVIEW_PNPM/data" "$STORE_DIR"
   if ! (
     unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_CONFIG_NOSYSTEM
     cd "$WT" && PATH=/Users/vyductan/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin \
