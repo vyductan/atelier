@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib.util
 import os
 from pathlib import Path
+import subprocess
 import sys
 import types
 
@@ -314,3 +315,48 @@ def test_main_pins_cwd_uses_sanitized_env_creates_shot_dir_and_catches_oserror(
         screenshot_dir=shots,
     )
     assert rc_err == 2
+
+
+@pytest.mark.skipif(
+    not vqb.AGENT_BROWSER_BIN.is_file(), reason="agent-browser binary not installed"
+)
+def test_real_agent_browser_cli_contract() -> None:
+    def help_text(sub: str) -> str:
+        res = subprocess.run(
+            [str(vqb.AGENT_BROWSER_BIN), sub, "--help"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        return (res.stdout or "") + "\n" + (res.stderr or "")
+
+    fill_help = help_text("fill")
+    assert "fill <selector> [--] <text>" in fill_help
+
+    type_help = help_text("type")
+    assert "type <selector>" in type_help
+    assert "[--] <text>" in type_help
+
+    select_help = help_text("select")
+    assert "select <selector> [--by value|label] [--] <value...>" in select_help
+
+    get_help = help_text("get")
+    for pattern in (
+        "text <selector>",
+        "html <selector>",
+        "value <selector>",
+        "attr <selector> <name>",
+        "title",
+    ):
+        assert pattern in get_help
+
+    is_help = help_text("is")
+    for pattern in ("visible <selector>", "enabled <selector>", "checked <selector>"):
+        assert pattern in is_help
+
+    find_help = help_text("find")
+    for locator in sorted(vqb.ALLOWED_FIND_LOCATORS):
+        assert f"{locator} " in find_help
+    for action in sorted(vqb.ALLOWED_FIND_ACTIONS):
+        assert action in find_help

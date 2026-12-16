@@ -2,7 +2,7 @@ name: Dispatcher Team Checks
 
 on:
   pull_request:
-    branches: ["main", "dev"]
+    branches: ["*"]
     paths:
       - "apps/dispatcher/team/**"
       - ".github/workflows/dispatcher-team.yml"
@@ -13,21 +13,25 @@ on:
       - ".github/workflows/dispatcher-team.yml"
   workflow_dispatch:
 
+concurrency:
+  group: dispatcher-team-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   check-team:
+    name: Dispatcher Team (Python, Souls, Shell)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install zsh
-        run: sudo apt-get update && sudo apt-get install -y zsh
-
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.11"
 
-      - name: Install pytest and ruff
-        run: pip install pytest ruff
+      - uses: astral-sh/setup-uv@v5
 
-      - name: Run dispatcher team checks
+      - name: Install zsh for shell checks
+        run: sudo apt-get update && sudo apt-get install -y zsh
+
+      - name: Run check-team.sh --ci
         run: apps/dispatcher/team/bin/check-team.sh --ci
