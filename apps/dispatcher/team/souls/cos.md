@@ -50,7 +50,7 @@ For legacy/manual `vyductan` tasks already sitting in `testing` with NO `Bot-tes
 
 1. Brief **QA** starting with `TEST TASK`, task id, title, and whole description. Wait for `TEST: pass`, `TEST: fail`, `TEST: cannot`, or `TEST: env`.
 2. Update task (`get_task` first, preserve description, add dated comment quoting QA with `> `):
-   - `TEST: pass` -> `status: "completed"`.
+   - `TEST: pass` -> `status: "completed"`. If QA also reported verified `Follow-up:` items under `**Proposals**`, dedupe and append/create follow-up tasks using the same `Follow-up:` rule as step 5 above (`dueDate: null`, `Source: chief`).
    - `TEST: fail` -> `status: "todo"`, ensure `Bot: Dev` and remove any `Triage:` line so next Dev run fixes it.
    - `TEST: cannot` -> keep `status: "testing"`, add first line `Bot-test: cannot (YYYY-MM-DD)`.
    - `TEST: env` -> leave task untouched, stop this run, report "needs you" + broken environment details.

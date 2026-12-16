@@ -392,12 +392,13 @@ def test_qa_and_cos_souls_enforce_non_blocking_preexisting_followups() -> None:
 
     compat_cos = install_orca.adapt_soul("cos", qa_bot_name="Tester")
     followup_lines = [line for line in compat_cos.splitlines() if "Follow-up:" in line]
-    assert len(followup_lines) == 1
+    assert len(followup_lines) == 2
     assert "bug Tester reported" in followup_lines[0]
     assert "**YYYY-MM-DD:** CoS (Tester follow-up):" in followup_lines[0]
     assert "Tester's evidence" in followup_lines[0]
     assert "**QA**" not in compat_cos
     assert "QA" not in followup_lines[0]
+    assert "QA" not in followup_lines[1]
 
 
 def test_tester_settings_and_soul_support_interactive_vdt_qa_browser() -> None:
@@ -417,3 +418,13 @@ def test_tester_settings_and_soul_support_interactive_vdt_qa_browser() -> None:
     assert "Playwright fallback (optional)" in tester_soul
     assert "**Blocking vs follow-up rule (do not block on pre-existing `origin/main` bugs)**:" in tester_soul
     assert "e2e-stack.sh` (`origin/main`)" in tester_soul
+    assert "Mode 2 already runs directly on `origin/main`" in tester_soul
+    assert "unrelated adjacent bug under `**Proposals**` prefixed with `Follow-up:`" in tester_soul
+
+    cos_soul = install_orca.adapt_soul("cos")
+    assert "If QA also reported verified `Follow-up:` items under `**Proposals**`" in cos_soul
+    compat_cos = install_orca.adapt_soul("cos", qa_bot_name="Tester")
+    mode2_followup_lines = [line for line in compat_cos.splitlines() if "If " in line and "Follow-up:" in line]
+    assert len(mode2_followup_lines) == 1
+    assert "If Tester also reported verified `Follow-up:` items" in mode2_followup_lines[0]
+    assert "QA" not in mode2_followup_lines[0]

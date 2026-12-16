@@ -1,8 +1,8 @@
 """Unit tests for team/bin/vdt_qa_browser.py."""
 from __future__ import annotations
 
-import base64
 import importlib.util
+import os
 from pathlib import Path
 import sys
 import types
@@ -85,13 +85,18 @@ def test_allowed_subcommands_build_clean_args(tmp_path: Path) -> None:
     ]
     assert vqb.build_agent_browser_args(["fill", "@e2", "--weird-text"], screenshot_dir=shots) == [
         "fill",
-        "--",
         "@e2",
+        "--",
         "--weird-text",
+    ]
+    assert vqb.build_agent_browser_args(["type", "@e2", "hello"], screenshot_dir=shots) == [
+        "type",
+        "@e2",
+        "--",
+        "hello",
     ]
     assert vqb.build_agent_browser_args(["press", "Control+a"], screenshot_dir=shots) == [
         "press",
-        "--",
         "Control+a",
     ]
     assert vqb.build_agent_browser_args(["keyboard", "inserttext", "Xin chào"], screenshot_dir=shots) == [
@@ -100,9 +105,15 @@ def test_allowed_subcommands_build_clean_args(tmp_path: Path) -> None:
         "--",
         "Xin chào",
     ]
+    assert vqb.build_agent_browser_args(["keyboard", "type", "- item"], screenshot_dir=shots) == [
+        "keyboard",
+        "type",
+        "--",
+        "- item",
+    ]
     assert vqb.build_agent_browser_args(
-        ["select", "--by", "label", "@e5", "Option A", "Option B"], screenshot_dir=shots
-    ) == ["select", "--by", "label", "--", "@e5", "Option A", "Option B"]
+        ["select", "@e5", "Option A", "Option B", "--by", "label"], screenshot_dir=shots
+    ) == ["select", "@e5", "--by", "label", "--", "Option A", "Option B"]
     assert vqb.build_agent_browser_args(["wait", "--text", "Đã lưu"], screenshot_dir=shots) == [
         "wait",
         "--text",
@@ -112,13 +123,27 @@ def test_allowed_subcommands_build_clean_args(tmp_path: Path) -> None:
     assert vqb.build_agent_browser_args(["get", "attr", "@e1", "href"], screenshot_dir=shots) == [
         "get",
         "attr",
-        "--",
         "@e1",
         "href",
+    ]
+    assert vqb.build_agent_browser_args(["get", "text", "@e1"], screenshot_dir=shots) == [
+        "get",
+        "text",
+        "@e1",
+    ]
+    assert vqb.build_agent_browser_args(["is", "visible", "@e1"], screenshot_dir=shots) == [
+        "is",
+        "visible",
+        "@e1",
     ]
     assert vqb.build_agent_browser_args(
         ["network", "requests", "--filter", "/api/trpc", "--json"], screenshot_dir=shots
     ) == ["network", "requests", "--filter", "/api/trpc", "--json"]
+    assert vqb.build_agent_browser_args(["network", "request", "req-1.2:3"], screenshot_dir=shots) == [
+        "network",
+        "request",
+        "req-1.2:3",
+    ]
     assert vqb.build_agent_browser_args(
         ["find", "role", "button", "click", "--name", "Lưu", "--exact"], screenshot_dir=shots
     ) == ["find", "role", "button", "click", "--name", "Lưu", "--exact"]
@@ -134,24 +159,24 @@ def test_allowed_subcommands_build_clean_args(tmp_path: Path) -> None:
         "new",
         "http://localhost:3100/finance",
     ]
+    assert vqb.build_agent_browser_args(["tab", "t1"], screenshot_dir=shots) == ["tab", "t1"]
 
 
-def test_eval_encodes_js_as_base64(tmp_path: Path) -> None:
-    expr = "document.title + ' — ' + location.pathname"
-    args = vqb.build_agent_browser_args(["eval", expr], screenshot_dir=tmp_path)
-    assert args[0] == "eval"
-    assert args[1] == "-b"
-    assert base64.b64decode(args[2]).decode("utf-8") == expr
-
-
-def test_screenshot_confinement_and_symlink_blocking(tmp_path: Path) -> None:
+def test_screenshot_confinement_pure_validation_symlink_and_hardlink_guards(tmp_path: Path) -> None:
     results = tmp_path / ".results"
     shots = results / "screenshots"
     args = vqb.build_agent_browser_args(
         ["screenshot", "--annotate", "abcd1234/01-before.png"], screenshot_dir=shots
     )
-    expected = (shots / "abcd1234").resolve() / "01-before.png"
+    expected = (tmp_path.resolve() / ".results" / "screenshots" / "abcd1234" / "01-before.png")
     assert args == ["screenshot", "--annotate", "--", str(expected)]
+    assert not (shots / "abcd1234").exists()
+    assert not results.exists()
+
+    resolved_created = vqb.resolve_screenshot_path(
+        "abcd1234/01-before.png", screenshot_dir=shots, create_dirs=True
+    )
+    assert resolved_created == expected
     assert (shots / "abcd1234").is_dir()
 
     default_args = vqb.build_agent_browser_args(["screenshot"], screenshot_dir=shots)
@@ -163,12 +188,21 @@ def test_screenshot_confinement_and_symlink_blocking(tmp_path: Path) -> None:
         with pytest.raises(ValueError):
             vqb.build_agent_browser_args(["screenshot", bad_rel], screenshot_dir=shots)
 
+    # Hard-linked existing target inside screenshots dir must be rejected.
+    outside = tmp_path / "outside-target.png"
+    outside.write_bytes(b"png")
+    hard_target = shots / "hard.png"
+    os.link(outside, hard_target)
+    with pytest.raises(ValueError, match="hard-linked"):
+        vqb.resolve_screenshot_path("hard.png", screenshot_dir=shots)
+
+    # Symlink parent or subdir must be rejected even without creating directories.
     sym_dir = tmp_path / "sym"
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    sym_dir.symlink_to(outside)
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir()
+    sym_dir.symlink_to(outside_dir)
     sym_shots = sym_dir / "screenshots"
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="symlink"):
         vqb.resolve_screenshot_path("a.png", screenshot_dir=sym_shots)
 
 
@@ -178,10 +212,12 @@ def test_screenshot_confinement_and_symlink_blocking(tmp_path: Path) -> None:
         [],
         ["close"],
         ["connect", "9222"],
+        ["eval", "1+1"],
         ["state", "save", "x.json"],
         ["cookies", "get"],
         ["storage", "local"],
         ["network", "route", "*"],
+        ["network", "request", "--auto-connect"],
         ["get", "cdp-url"],
         ["read", "https://example.com"],
         ["upload", "@e1", "/etc/passwd"],
@@ -190,11 +226,21 @@ def test_screenshot_confinement_and_symlink_blocking(tmp_path: Path) -> None:
         ["snapshot", "--session", "other"],
         ["snapshot", "--allowed-domains=evil.com"],
         ["click", "--headed", "@e1"],
+        ["click", "--new-tab", "--button", "right", "@e1"],
         ["click", "-e1"],
-        ["eval", "1", "2"],
+        ["press", "--headed"],
+        ["tab", "--auto-connect"],
+        ["tab", "--headed"],
+        ["tab", "close", "--all"],
         ["tab", "new", "https://example.com"],
         ["set", "viewport", "99999", "800"],
         ["wait", "999999"],
+        ["wait", "--text", "--allow-file-access"],
+        ["wait", "--url", "--relaunch"],
+        ["wait", "--fn", "--headed"],
+        ["find", "role", "button", "dblclick"],
+        ["find", "text", "--auto-connect", "click"],
+        ["find", "role", "button", "fill", "--headed"],
     ],
 )
 def test_disallowed_commands_and_global_flags_rejected(
@@ -204,7 +250,7 @@ def test_disallowed_commands_and_global_flags_rejected(
         vqb.build_agent_browser_args(bad_argv, screenshot_dir=tmp_path)
 
 
-def test_main_uses_sanitized_env_and_fixed_cdp(
+def test_main_pins_cwd_uses_sanitized_env_creates_shot_dir_and_catches_oserror(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake_bin = tmp_path / "agent-browser"
@@ -215,8 +261,9 @@ def test_main_uses_sanitized_env_and_fixed_cdp(
 
     captured: dict[str, object] = {}
 
-    def fake_run(cmd, *, env, capture_output, text, timeout, check):
+    def fake_run(cmd, *, cwd, env, capture_output, text, timeout, check):
         captured["cmd"] = cmd
+        captured["cwd"] = cwd
         captured["env"] = env
         return types.SimpleNamespace(returncode=0, stdout="ok\n", stderr="")
 
@@ -225,12 +272,14 @@ def test_main_uses_sanitized_env_and_fixed_cdp(
     monkeypatch.setenv("ORCA_PAIRING_CODE", "pair-should-not-leak")
 
     rc = vqb.main(
-        ["snapshot", "-i"],
+        ["screenshot", "abcd1234/01.png"],
         bin_path=fake_bin,
         ab_home=ab_home,
         screenshot_dir=shots,
     )
     assert rc == 0
+    assert (shots / "abcd1234").is_dir()
+    assert captured["cwd"] == str(ab_home)
     assert captured["cmd"] == [
         str(fake_bin),
         "--namespace",
@@ -239,8 +288,9 @@ def test_main_uses_sanitized_env_and_fixed_cdp(
         "qa",
         "--cdp",
         "3112",
-        "snapshot",
-        "-i",
+        "screenshot",
+        "--",
+        str((shots / "abcd1234").resolve() / "01.png"),
     ]
     env = captured["env"]
     assert isinstance(env, dict)
@@ -251,3 +301,16 @@ def test_main_uses_sanitized_env_and_fixed_cdp(
     assert env["AGENT_BROWSER_NO_VERSION_CHECK"] == "1"
     assert env["AGENT_BROWSER_CONTENT_BOUNDARIES"] == "1"
     assert env["AGENT_BROWSER_SCREENSHOT_DIR"] == str(shots)
+
+    # Validation/filesystem OSError during dir preparation exits 2 instead of crashing.
+    def fail_dir(*_args, **_kwargs):
+        raise PermissionError("simulated permission denied")
+
+    monkeypatch.setattr(vqb, "_validate_dir_chain", fail_dir)
+    rc_err = vqb.main(
+        ["snapshot", "-i"],
+        bin_path=fake_bin,
+        ab_home=ab_home,
+        screenshot_dir=shots,
+    )
+    assert rc_err == 2

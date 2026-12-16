@@ -7,17 +7,18 @@ flag/selector parsing, and a minimal sanitized environment.
 """
 from __future__ import annotations
 
-import base64
 import datetime as dt
 import os
 import re
 import secrets
+import stat
 import subprocess
 import sys
 from pathlib import Path
 from typing import Sequence
 from urllib.parse import urlsplit, urlunsplit
 
+# Keep AGENT_BROWSER_BIN, CDP_PORT, NAMESPACE, SESSION synced with e2e-stack.sh.
 AGENT_BROWSER_BIN = Path(
     "/Applications/Orca.app/Contents/Resources/agent-browser-darwin-arm64"
 )
@@ -42,9 +43,9 @@ REL_SHOT_RE = re.compile(
     r"(?:/[A-Za-z0-9][A-Za-z0-9._-]{0,79})?\.png\Z"
 )
 ATTR_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_:-]{0,63}\Z")
-KEY_NAME_RE = re.compile(r"^[A-Za-z0-9+._-]{1,40}\Z")
-TAB_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}\Z")
-REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,80}\Z")
+KEY_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+._-]{0,39}\Z")
+TAB_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}\Z")
+REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}\Z")
 CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 ALLOWED_BUTTONS = frozenset({"left", "right", "middle"})
@@ -55,9 +56,7 @@ ALLOWED_MEDIA = frozenset({"dark", "light", "reduced-motion"})
 ALLOWED_FIND_LOCATORS = frozenset(
     {"role", "text", "label", "placeholder", "alt", "title", "testid"}
 )
-ALLOWED_FIND_ACTIONS = frozenset(
-    {"click", "dblclick", "hover", "focus", "check", "uncheck", "text", "fill", "type"}
-)
+ALLOWED_FIND_ACTIONS = frozenset({"click", "fill", "check", "hover", "text"})
 ALLOWED_GET_SELECTORS = frozenset({"text", "html", "value", "count", "box", "styles"})
 ALLOWED_IS_CHECKS = frozenset({"visible", "enabled", "checked"})
 
@@ -70,13 +69,6 @@ def _check_single_line(value: str, label: str) -> str:
     return value
 
 
-def _safe_selector(value: str, label: str = "selector") -> str:
-    _check_single_line(value, label)
-    if value.startswith("-"):
-        raise ValueError(f"{label}: must not start with '-'")
-    return value
-
-
 def _safe_nonflag_text(value: str, label: str, max_len: int = 200) -> str:
     _check_single_line(value, label)
     if len(value) > max_len:
@@ -84,6 +76,16 @@ def _safe_nonflag_text(value: str, label: str, max_len: int = 200) -> str:
     if value.startswith("-"):
         raise ValueError(f"{label}: must not start with '-'")
     return value
+
+
+def _safe_selector(value: str, label: str = "selector") -> str:
+    return _safe_nonflag_text(value, label, max_len=MAX_ARG_LEN)
+
+
+def _next_arg(args: list[str], index: int, desc: str) -> str:
+    if index + 1 >= len(args):
+        raise ValueError(f"{desc} requires a value")
+    return args[index + 1]
 
 
 def _parse_int(raw: str, label: str, low: int, high: int) -> str:
@@ -117,8 +119,10 @@ def normalize_local_url(raw: str) -> str:
     return urlunsplit(("http", CANONICAL_NETLOC, parts.path or "/", parts.query, parts.fragment))
 
 
-def _ensure_real_dir(path: Path, *, stop_at: Path | None = None) -> None:
-    """Ensure `path` (and ancestors up to `stop_at`) are real non-symlink directories."""
+def _validate_dir_chain(
+    path: Path, *, stop_at: Path | None = None, create: bool = False
+) -> None:
+    """Verify ancestors up to `stop_at` are non-symlink directories, optionally creating them."""
     ancestors: list[Path] = []
     cur = path
     while True:
@@ -133,17 +137,52 @@ def _ensure_real_dir(path: Path, *, stop_at: Path | None = None) -> None:
     for directory in reversed(ancestors):
         if directory.is_symlink():
             raise ValueError(f"symlink directory is forbidden: {directory}")
-        if not directory.exists():
+        if directory.exists():
+            if not directory.is_dir():
+                raise ValueError(f"expected directory at {directory}")
+        elif create:
             directory.mkdir(parents=False, exist_ok=True)
-        elif not directory.is_dir():
-            raise ValueError(f"expected directory at {directory}")
 
 
-def resolve_screenshot_path(rel: str | None, screenshot_dir: Path = SCREENSHOT_DIR) -> Path:
-    """Resolve screenshot output path strictly inside `screenshot_dir` without symlinks."""
-    stop_parent = screenshot_dir.parent if screenshot_dir.name == "screenshots" else screenshot_dir
-    _ensure_real_dir(screenshot_dir, stop_at=stop_parent)
-    base_resolved = screenshot_dir.resolve(strict=True)
+def _check_existing_file_safe(path: Path) -> None:
+    """Reject symlinks, directories, special files, hard links, or foreign-owned targets."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"target must be a regular non-symlink file: {path}")
+    if st.st_nlink != 1:
+        raise ValueError(f"hard-linked target is forbidden: {path}")
+    if st.st_uid != os.getuid():
+        raise ValueError(f"target not owned by current user: {path}")
+
+
+def _resolve_with_missing_tail(path: Path) -> Path:
+    missing: list[str] = []
+    cur = path
+    while not cur.exists():
+        if cur.parent == cur:
+            break
+        missing.append(cur.name)
+        cur = cur.parent
+    resolved = cur.resolve(strict=True)
+    for part in reversed(missing):
+        resolved = resolved / part
+    return resolved
+
+
+def resolve_screenshot_path(
+    rel: str | None,
+    screenshot_dir: Path = SCREENSHOT_DIR,
+    *,
+    create_dirs: bool = False,
+) -> Path:
+    """Resolve screenshot output path strictly inside `screenshot_dir` without symlinks or hard links."""
+    stop_parent = (
+        screenshot_dir.parent if screenshot_dir.name == "screenshots" else screenshot_dir
+    )
+    _validate_dir_chain(screenshot_dir, stop_at=stop_parent, create=create_dirs)
 
     if rel is None:
         stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -161,14 +200,11 @@ def resolve_screenshot_path(rel: str | None, screenshot_dir: Path = SCREENSHOT_D
 
     candidate = screenshot_dir / rel_clean
     if "/" in rel_clean:
-        subdir = candidate.parent
-        _ensure_real_dir(subdir, stop_at=screenshot_dir)
-    if candidate.is_symlink():
-        raise ValueError(f"symlink target is forbidden: {candidate}")
-    if candidate.exists() and candidate.is_dir():
-        raise ValueError(f"screenshot path points to a directory: {candidate}")
+        _validate_dir_chain(candidate.parent, stop_at=screenshot_dir, create=create_dirs)
+    _check_existing_file_safe(candidate)
 
-    target_resolved = candidate.parent.resolve(strict=True) / candidate.name
+    base_resolved = _resolve_with_missing_tail(screenshot_dir)
+    target_resolved = _resolve_with_missing_tail(candidate)
     if os.path.commonpath([str(base_resolved), str(target_resolved)]) != str(base_resolved):
         raise ValueError("screenshot path escapes screenshots directory")
     return target_resolved
@@ -195,14 +231,12 @@ def _parse_snapshot(cmd_args: list[str]) -> list[str]:
             out.append(tok)
             i += 1
         elif tok in ("-s", "--selector"):
-            if i + 1 >= len(cmd_args):
-                raise ValueError(f"snapshot {tok} requires a selector")
-            out.extend([tok, _safe_selector(cmd_args[i + 1], "snapshot selector")])
+            sel = _safe_selector(_next_arg(cmd_args, i, f"snapshot {tok}"), "snapshot selector")
+            out.extend([tok, sel])
             i += 2
         elif tok in ("-d", "--depth"):
-            if i + 1 >= len(cmd_args):
-                raise ValueError(f"snapshot {tok} requires depth 1..20")
-            out.extend([tok, _parse_int(cmd_args[i + 1], "snapshot depth", 1, 20)])
+            depth = _parse_int(_next_arg(cmd_args, i, f"snapshot {tok}"), "snapshot depth", 1, 20)
+            out.extend([tok, depth])
             i += 2
         else:
             raise ValueError(f"snapshot: unsupported argument {tok!r}")
@@ -218,16 +252,17 @@ def _parse_read(cmd_args: list[str]) -> list[str]:
             out.append(tok)
             i += 1
         elif tok == "--filter":
-            if i + 1 >= len(cmd_args):
-                raise ValueError("read --filter requires a pattern")
-            out.extend(["--filter", _safe_nonflag_text(cmd_args[i + 1], "read filter", 120)])
+            pattern = _safe_nonflag_text(_next_arg(cmd_args, i, "read --filter"), "read filter", 120)
+            out.extend(["--filter", pattern])
             i += 2
         else:
             raise ValueError(f"read: unsupported argument {tok!r}")
     return out
 
 
-def _parse_screenshot(cmd_args: list[str], screenshot_dir: Path) -> list[str]:
+def _parse_screenshot(
+    cmd_args: list[str], screenshot_dir: Path, *, create_dirs: bool = False
+) -> list[str]:
     flags: list[str] = []
     rel_path: str | None = None
     for tok in cmd_args:
@@ -240,7 +275,9 @@ def _parse_screenshot(cmd_args: list[str], screenshot_dir: Path) -> list[str]:
             rel_path = tok
         else:
             raise ValueError("screenshot accepts at most one output path")
-    resolved = resolve_screenshot_path(rel_path, screenshot_dir=screenshot_dir)
+    resolved = resolve_screenshot_path(
+        rel_path, screenshot_dir=screenshot_dir, create_dirs=create_dirs
+    )
     return ["screenshot", *flags, "--", str(resolved)]
 
 
@@ -268,9 +305,10 @@ def _parse_network(cmd_args: list[str]) -> list[str]:
                 out.append(tok)
                 i += 1
             elif tok == "--filter":
-                if i + 1 >= len(rest):
-                    raise ValueError("network requests --filter requires a pattern")
-                out.extend(["--filter", _safe_nonflag_text(rest[i + 1], "network filter", 120)])
+                pattern = _safe_nonflag_text(
+                    _next_arg(rest, i, "network requests --filter"), "network filter", 120
+                )
+                out.extend(["--filter", pattern])
                 i += 2
             else:
                 raise ValueError(f"network requests: unsupported argument {tok!r}")
@@ -294,7 +332,7 @@ def _parse_get(cmd_args: list[str]) -> list[str]:
     if sub in ALLOWED_GET_SELECTORS:
         if len(rest) != 1:
             raise ValueError(f"get {sub} requires exactly 1 selector")
-        return ["get", sub, "--", _safe_selector(rest[0])]
+        return ["get", sub, _safe_selector(rest[0])]
     if sub == "attr":
         if len(rest) != 2:
             raise ValueError("get attr requires <selector> <attr-name>")
@@ -302,36 +340,41 @@ def _parse_get(cmd_args: list[str]) -> list[str]:
         attr = rest[1]
         if not ATTR_NAME_RE.match(attr):
             raise ValueError(f"get attr: invalid attribute name {attr!r}")
-        return ["get", "attr", "--", sel, attr]
+        return ["get", "attr", sel, attr]
     raise ValueError(f"get: unsupported property {sub!r}")
 
 
 def _parse_is(cmd_args: list[str]) -> list[str]:
     if len(cmd_args) != 2 or cmd_args[0] not in ALLOWED_IS_CHECKS:
         raise ValueError("is requires <visible|enabled|checked> <selector>")
-    return ["is", cmd_args[0], "--", _safe_selector(cmd_args[1])]
+    return ["is", cmd_args[0], _safe_selector(cmd_args[1])]
 
 
 def _parse_click(cmd: str, cmd_args: list[str]) -> list[str]:
     flags: list[str] = []
     positionals: list[str] = []
+    has_new_tab = False
+    has_button_or_mods = False
     i = 0
     while i < len(cmd_args):
         tok = cmd_args[i]
         if tok == "--new-tab" and cmd == "click":
+            has_new_tab = True
             flags.append(tok)
             i += 1
         elif tok == "--button":
-            if i + 1 >= len(cmd_args) or cmd_args[i + 1] not in ALLOWED_BUTTONS:
+            btn = _next_arg(cmd_args, i, f"{cmd} --button")
+            if btn not in ALLOWED_BUTTONS:
                 raise ValueError(f"{cmd} --button must be left, right, or middle")
-            flags.extend(["--button", cmd_args[i + 1]])
+            has_button_or_mods = True
+            flags.extend(["--button", btn])
             i += 2
         elif tok == "--modifiers":
-            if i + 1 >= len(cmd_args):
-                raise ValueError(f"{cmd} --modifiers requires comma-separated keys")
-            mods = [m.strip().lower() for m in cmd_args[i + 1].split(",") if m.strip()]
+            raw_mods = _next_arg(cmd_args, i, f"{cmd} --modifiers")
+            mods = [m.strip().lower() for m in raw_mods.split(",") if m.strip()]
             if not mods or any(m not in ALLOWED_MODIFIERS for m in mods):
                 raise ValueError(f"{cmd} --modifiers supports only control, shift, alt, meta")
+            has_button_or_mods = True
             flags.extend(["--modifiers", ",".join(mods)])
             i += 2
         elif tok.startswith("-"):
@@ -339,6 +382,8 @@ def _parse_click(cmd: str, cmd_args: list[str]) -> list[str]:
         else:
             positionals.append(tok)
             i += 1
+    if has_new_tab and has_button_or_mods:
+        raise ValueError("click --new-tab cannot be combined with --button or --modifiers")
     if len(positionals) != 1:
         raise ValueError(f"{cmd} requires exactly 1 selector")
     return [cmd, *flags, "--", _safe_selector(positionals[0])]
@@ -357,13 +402,13 @@ def _parse_fill_or_type(cmd: str, cmd_args: list[str]) -> list[str]:
     text = cmd_args[1]
     if "\x00" in text:
         raise ValueError(f"{cmd}: text contains NUL byte")
-    return [cmd, "--", sel, text]
+    return [cmd, sel, "--", text]
 
 
 def _parse_key(cmd: str, cmd_args: list[str]) -> list[str]:
     if len(cmd_args) != 1 or not KEY_NAME_RE.match(cmd_args[0]):
         raise ValueError(f"{cmd} requires a valid single key specifier")
-    return [cmd, "--", cmd_args[0]]
+    return [cmd, cmd_args[0]]
 
 
 def _parse_keyboard(cmd_args: list[str]) -> list[str]:
@@ -382,9 +427,10 @@ def _parse_select(cmd_args: list[str]) -> list[str]:
     while i < len(cmd_args):
         tok = cmd_args[i]
         if tok == "--by":
-            if i + 1 >= len(cmd_args) or cmd_args[i + 1] not in ("value", "label"):
+            by_mode = _next_arg(cmd_args, i, "select --by")
+            if by_mode not in ("value", "label"):
                 raise ValueError("select --by must be 'value' or 'label'")
-            flags.extend(["--by", cmd_args[i + 1]])
+            flags.extend(["--by", by_mode])
             i += 2
         elif tok.startswith("-"):
             raise ValueError(f"select: unsupported flag {tok!r}")
@@ -395,7 +441,7 @@ def _parse_select(cmd_args: list[str]) -> list[str]:
         raise ValueError("select requires <selector> and 1..5 option values")
     sel = _safe_selector(positionals[0])
     values = [_check_single_line(v, "select option") for v in positionals[1:]]
-    return ["select", *flags, "--", sel, *values]
+    return ["select", sel, *flags, "--", *values]
 
 
 def _parse_drag(cmd_args: list[str]) -> list[str]:
@@ -453,9 +499,8 @@ def _parse_find(cmd_args: list[str]) -> list[str]:
             flags.append("--exact")
             i += 1
         elif tok == "--name":
-            if i + 1 >= len(cmd_args):
-                raise ValueError("find --name requires a string")
-            flags.extend(["--name", _safe_nonflag_text(cmd_args[i + 1], "find --name", 200)])
+            name_val = _safe_nonflag_text(_next_arg(cmd_args, i, "find --name"), "find --name", 200)
+            flags.extend(["--name", name_val])
             i += 2
         elif tok.startswith("-"):
             raise ValueError(f"find: unsupported flag {tok!r}")
@@ -469,14 +514,12 @@ def _parse_find(cmd_args: list[str]) -> list[str]:
         raise ValueError(f"find: unsupported locator {locator!r}")
     if action not in ALLOWED_FIND_ACTIONS:
         raise ValueError(f"find: unsupported action {action!r}")
-    _check_single_line(value, "find value")
-    out = ["find", locator, value, action]
+    safe_val = _safe_nonflag_text(value, "find value", 500)
+    out = ["find", locator, safe_val, action]
     if len(positionals) == 4:
-        if action not in ("fill", "type"):
+        if action != "fill":
             raise ValueError(f"find action {action!r} does not take extra text")
-        if "\x00" in positionals[3]:
-            raise ValueError("find: text contains NUL byte")
-        out.append(positionals[3])
+        out.append(_safe_nonflag_text(positionals[3], "find fill text", 500))
     out.extend(flags)
     return out
 
@@ -488,11 +531,11 @@ def _parse_wait(cmd_args: list[str]) -> list[str]:
     if tok in ("--text", "-t"):
         if len(cmd_args) != 2:
             raise ValueError("wait --text requires 1 text argument")
-        return ["wait", "--text", _check_single_line(cmd_args[1], "wait text")]
+        return ["wait", "--text", _safe_nonflag_text(cmd_args[1], "wait text", 300)]
     if tok in ("--url", "-u"):
         if len(cmd_args) != 2:
             raise ValueError("wait --url requires 1 URL pattern")
-        return ["wait", "--url", _check_single_line(cmd_args[1], "wait url")]
+        return ["wait", "--url", _safe_nonflag_text(cmd_args[1], "wait url", 300)]
     if tok in ("--load", "-l"):
         if len(cmd_args) != 2 or cmd_args[1] not in ALLOWED_LOADS:
             raise ValueError("wait --load must be load, domcontentloaded, or networkidle")
@@ -500,7 +543,7 @@ def _parse_wait(cmd_args: list[str]) -> list[str]:
     if tok in ("--fn", "-f"):
         if len(cmd_args) != 2:
             raise ValueError("wait --fn requires 1 JS expression")
-        return ["wait", "--fn", _check_single_line(cmd_args[1], "wait fn")]
+        return ["wait", "--fn", _safe_nonflag_text(cmd_args[1], "wait fn", 300)]
     if len(cmd_args) != 1:
         raise ValueError("wait requires exactly 1 selector or ms value")
     if re.match(r"^[0-9]+\Z", tok):
@@ -521,7 +564,7 @@ def _parse_dialog(cmd_args: list[str]) -> list[str]:
         if not rest:
             return ["dialog", "accept"]
         if len(rest) == 1:
-            return ["dialog", "accept", "--", _check_single_line(rest[0], "dialog text")]
+            return ["dialog", "accept", _safe_nonflag_text(rest[0], "dialog text", 300)]
         raise ValueError("dialog accept takes at most 1 prompt answer")
     raise ValueError(f"dialog: unsupported subcommand {sub!r}")
 
@@ -580,18 +623,11 @@ def _parse_set(cmd_args: list[str]) -> list[str]:
     raise ValueError(f"set: unsupported setting {sub!r}")
 
 
-def _parse_eval(cmd_args: list[str]) -> list[str]:
-    if len(cmd_args) != 1:
-        raise ValueError("eval requires exactly 1 JavaScript expression string")
-    expr = cmd_args[0]
-    if not expr or "\x00" in expr:
-        raise ValueError("eval: expression must be non-empty without NUL bytes")
-    encoded = base64.b64encode(expr.encode("utf-8")).decode("ascii")
-    return ["eval", "-b", encoded]
-
-
 def build_agent_browser_args(
-    argv: Sequence[str], *, screenshot_dir: Path = SCREENSHOT_DIR
+    argv: Sequence[str],
+    *,
+    screenshot_dir: Path = SCREENSHOT_DIR,
+    create_dirs: bool = False,
 ) -> list[str]:
     """Validate QA CLI arguments against a strict per-subcommand allowlist."""
     if not argv:
@@ -618,7 +654,7 @@ def build_agent_browser_args(
     if cmd == "read":
         return _parse_read(rest)
     if cmd == "screenshot":
-        return _parse_screenshot(rest, screenshot_dir)
+        return _parse_screenshot(rest, screenshot_dir, create_dirs=create_dirs)
     if cmd in ("console", "errors"):
         return _parse_console_or_errors(cmd, rest)
     if cmd == "network":
@@ -655,8 +691,6 @@ def build_agent_browser_args(
         return _parse_tab(rest)
     if cmd == "set":
         return _parse_set(rest)
-    if cmd == "eval":
-        return _parse_eval(rest)
 
     raise ValueError(f"unsupported subcommand {cmd!r}")
 
@@ -687,22 +721,23 @@ def main(
 ) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
     try:
-        cmd_args = build_agent_browser_args(raw, screenshot_dir=screenshot_dir)
-    except ValueError as exc:
-        print(f"vdt-qa-browser: {exc}", file=sys.stderr)
-        return 2
-
-    if not bin_path.is_file():
-        print(f"vdt-qa-browser: missing binary {bin_path}", file=sys.stderr)
-        return 2
-
-    if ab_home.parent.is_dir():
-        _ensure_real_dir(ab_home / "tmp", stop_at=ab_home.parent)
-    elif not (ab_home / "tmp").is_dir():
-        print(
-            f"vdt-qa-browser: missing {ab_home / 'tmp'} (start stack first with e2e-stack.sh)",
-            file=sys.stderr,
+        cmd_args = build_agent_browser_args(
+            raw, screenshot_dir=screenshot_dir, create_dirs=False
         )
+        if not bin_path.is_file():
+            raise ValueError(f"missing binary {bin_path}")
+        if ab_home.parent.is_dir():
+            _validate_dir_chain(ab_home / "tmp", stop_at=ab_home.parent, create=True)
+        elif not (ab_home / "tmp").is_dir():
+            raise ValueError(
+                f"missing {ab_home / 'tmp'} (start stack first with e2e-stack.sh)"
+            )
+        if cmd_args[0] == "screenshot":
+            cmd_args = build_agent_browser_args(
+                raw, screenshot_dir=screenshot_dir, create_dirs=True
+            )
+    except (ValueError, OSError) as exc:
+        print(f"vdt-qa-browser: {exc}", file=sys.stderr)
         return 2
 
     full_cmd = [
@@ -718,6 +753,7 @@ def main(
     try:
         res = subprocess.run(
             full_cmd,
+            cwd=str(ab_home),
             env=build_env(ab_home=ab_home, screenshot_dir=screenshot_dir),
             capture_output=True,
             text=True,
