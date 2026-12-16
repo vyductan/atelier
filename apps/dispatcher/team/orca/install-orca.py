@@ -60,6 +60,11 @@ USER_MCP_DENY = ("mcp__codegraph", "mcp__supabase-eval")
 # Holds the Orca runtime's authToken (full control of Orca, agents with no sandbox included).
 RUNTIME_READ_DENY = "Read(~/Library/Application Support/orca/orca-runtime.json)"
 REPLY_CMD = f"/bin/zsh -f {TEAM}/orca/bin/orca-reply.sh {{bot}} *"  # bound to the bot: see that script
+STATIC_TEAM_SIBLINGS = frozenset(
+    {"gate", "verdicts", "countersign", "e2e-stack", "review", "tester", "retro", "cos", "intake", "ops"}
+)
+STATIC_DEV_ENTRIES = frozenset({"install.log", "git-worktree.lock", ".claude", "runs", ".mcp.json"})
+EPHEMERAL_DEV_LOG_RE = re.compile(r"^install-[0-9a-f]{8}\.log\Z")
 
 
 def owner_plugins() -> list[str]:
@@ -123,23 +128,8 @@ def build_settings(bot: str, plugins: list[str]) -> dict:
         deny_writes = fs.setdefault("denyWrite", [])
         allow_reads = fs.setdefault("allowRead", [])
 
-        special = re.compile(r"[\[\]*?\\{}!]")
-        team_root = HOME / ".vyductan-team"
-        dev_root = team_root / "dev"
-        team_names = {"gate", "verdicts", "countersign", "e2e-stack", "review", "tester", "retro", "cos", "intake", "ops"}
-        if team_root.is_dir():
-            team_names |= {p.name for p in team_root.iterdir() if not special.search(p.name)}
-        ephemeral_dev_log = re.compile(r"^install-[0-9a-f]{8}\.log\Z")
-        dev_names = {"install.log", "git-worktree.lock", ".claude", "runs", ".mcp.json"}
-        if dev_root.is_dir():
-            dev_names |= {
-                p.name
-                for p in dev_root.iterdir()
-                if not special.search(p.name) and not ephemeral_dev_log.match(p.name)
-            }
-
-        sub_fences = [f"~/.vyductan-team/{n}" for n in sorted(team_names - {"dev"})] + [
-            f"~/.vyductan-team/dev/{n}" for n in sorted(dev_names - {"outbox"})
+        sub_fences = [f"~/.vyductan-team/{n}" for n in sorted(STATIC_TEAM_SIBLINGS - {"dev"})] + [
+            f"~/.vyductan-team/dev/{n}" for n in sorted(STATIC_DEV_ENTRIES - {"outbox"})
         ]
         for sub in sub_fences:
             for rule in (f"Edit({sub})", f"Edit({sub}/**)", f"Read({sub})", f"Read({sub}/**)"):
@@ -253,6 +243,35 @@ def check_workspace_skills_drift(bots_root: Path | None = None) -> list[str]:
                 warnings.append(
                     f"WARNING: {bot} installed skill {name!r} is out of sync with {src_md} (run install-orca.py)"
                 )
+    return warnings
+
+
+def check_untracked_team_entries(team_root: Path | None = None) -> list[str]:
+    root = team_root or (HOME / ".vyductan-team")
+    warnings: list[str] = []
+    if root.is_dir():
+        extra_team = sorted(
+            p.name
+            for p in root.iterdir()
+            if not p.name.startswith(".") and p.name not in (STATIC_TEAM_SIBLINGS | {"dev"})
+        )
+        if extra_team:
+            warnings.append(
+                f"WARNING: untracked entries under {root}: {extra_team} (update STATIC_TEAM_SIBLINGS or remove)"
+            )
+    dev_root = root / "dev"
+    if dev_root.is_dir():
+        extra_dev = sorted(
+            p.name
+            for p in dev_root.iterdir()
+            if not p.name.startswith(".")
+            and p.name not in (STATIC_DEV_ENTRIES | {"outbox"})
+            and not EPHEMERAL_DEV_LOG_RE.match(p.name)
+        )
+        if extra_dev:
+            warnings.append(
+                f"WARNING: untracked entries under {dev_root}: {extra_dev} (update STATIC_DEV_ENTRIES or move under runs/)"
+            )
     return warnings
 
 
@@ -430,7 +449,7 @@ def main(check: bool, check_souls: bool = False) -> int:
             return 1
         print("up to date")
         print(f"souls ok ({len(OLD_HOME)} bots)")
-        for warn in check_workspace_skills_drift():
+        for warn in check_workspace_skills_drift() + check_untracked_team_entries():
             print(warn)
         return 0
     for worker in WORKERS:
@@ -497,6 +516,8 @@ def main(check: bool, check_souls: bool = False) -> int:
         warn = sandbox_agent_warning(bot, agent)
         if warn:
             print(warn)
+    for warn in check_untracked_team_entries():
+        print(warn)
     return 0
 
 

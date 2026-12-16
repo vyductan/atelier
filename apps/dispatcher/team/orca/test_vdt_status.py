@@ -292,3 +292,50 @@ def test_read_latest_cos_report_picks_newest_non_empty_session(
 
 def test_invalid_id8_returns_2() -> None:
     assert S.main(["not-hex-id"]) == 2
+
+
+def test_format_pending_handoffs() -> None:
+    assert S.format_pending_handoffs([], [], {}) == []
+
+    wt_stats = {
+        "0b1a589b": {"name": "wt-0b1a589b", "branch": "agent/0b1a589b", "dirty": "clean", "commits": 2},
+        "b85d09e1": {"name": "wt-b85d09e1", "branch": "agent/b85d09e1", "dirty": "DIRTY (1)", "commits": 1},
+    }
+    dev_chats = [
+        {"id": "92245b75-10e5-4a71-b0d0-1a0d0e18570f", "lastActivityAt": 1797388923897},
+    ]
+    messages = [
+        {
+            "id": "msg_ping1",
+            "type": "handoff",
+            "to": "orca_session_id:92245b75-10e5-4a71-b0d0-1a0d0e18570f",
+            "subject": "Resume Task b85d09e1",
+        },
+        {
+            "id": "msg_status1",
+            "type": "status",
+            "subject": "Re: Task 0b1a589b",
+            "payload": {"requestId": "msg_done1"},
+        },
+        {
+            "id": "msg_pending1",
+            "type": "handoff",
+            "to": "orca_session_id:92245b75-10e5-4a71-b0d0-1a0d0e18570f",
+            "subject": "Task b85d09e1",
+        },
+        {
+            "id": "msg_done1",
+            "type": "handoff",
+            "to": "orca_session_id:db956602-257a-4e29-a191-7f26dfca0397",
+            "subject": "Task 0b1a589b",
+        },
+    ]
+
+    lines = S.format_pending_handoffs(messages, dev_chats, wt_stats)
+    expected_last = S.fmt_ts(1797388923897)
+    assert lines == [
+        f"Pending handoff b85d09e1: bot:Dev chat:92245b75-10e5-4a71-b0d0-1a0d0e18570f orig=msg_pending1 last={expected_last} (1c, DIRTY (1))"
+    ]
+    assert S.format_pending_handoffs([messages[1], messages[3]], dev_chats, {"0b1a589b": wt_stats["0b1a589b"]}) == [
+        "Pending handoffs: none"
+    ]

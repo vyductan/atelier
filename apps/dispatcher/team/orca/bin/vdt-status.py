@@ -41,6 +41,7 @@ CLAUDE_SANDBOX_BOTS = frozenset({"cos", "tester", "retro", "ops"})
 DEV_WORKTREE = Path.home() / "Developer" / "vyductan-agent"
 WT_ROOT = Path.home() / "Developer" / "vyductan-wt"
 ID8_RE = re.compile(r"^[0-9a-f]{8}$", re.IGNORECASE)
+TASK_SUBJECT_RE = re.compile(r"^Task\s+([0-9a-f]{8})\b", re.IGNORECASE)
 RUNTIME_PROC_RE = re.compile(r"/team/bin/(vdt_gate\.py|vdt-gate\.sh|e2e-stack\.sh)(?:\s|$)")
 LOOK_AROUND_RE = re.compile(r'"(?:customtitle|agentname)"\s*:\s*"look around"', re.IGNORECASE)
 
@@ -204,16 +205,15 @@ def format_worktree(worktree: Path = DEV_WORKTREE, id8: str | None = None) -> st
     return f"Dev worktree: {cur} | {dirty_str}{extra}"
 
 
-def format_parallel_worktrees(wt_root: Path = WT_ROOT, id8: str | None = None) -> list[str]:
+def collect_parallel_wt_stats(wt_root: Path = WT_ROOT, id8: str | None = None) -> dict[str, dict[str, Any]]:
     if not wt_root.is_dir():
-        return ["Task worktrees: none"]
+        return {}
     dirs = sorted(p for p in wt_root.iterdir() if p.is_dir() and not p.is_symlink() and p.name.startswith("wt-"))
     if id8:
         dirs = [p for p in dirs if p.name == f"wt-{id8}"]
-    if not dirs:
-        return [f"Task worktrees: none{f' for wt-{id8}' if id8 else ''}"]
-    lines: list[str] = []
+    stats: dict[str, dict[str, Any]] = {}
     for p in dirs:
+        tid = p.name[3:].lower()
         rc, head, _ = run_cmd(["git", "-C", str(p), "branch", "--show-current"])
         cur = head if rc == 0 and head else "detached"
         rc_st, st_out, _ = run_cmd(["git", "-C", str(p), "status", "--porcelain"])
@@ -222,8 +222,65 @@ def format_parallel_worktrees(wt_root: Path = WT_ROOT, id8: str | None = None) -
             dirty = "clean" if not dirty_lines else f"DIRTY ({len(dirty_lines)})"
         else:
             dirty = "status-unknown"
-        lines.append(f"Task worktree {p.name}: {cur} | {dirty}")
-    return lines
+        rc_cnt, cnt_out, _ = run_cmd(["git", "-C", str(p), "rev-list", "--count", "origin/main..HEAD"])
+        commits = int(cnt_out) if rc_cnt == 0 and cnt_out.isdigit() else 0
+        stats[tid] = {"name": p.name, "branch": cur, "dirty": dirty, "commits": commits}
+    return stats
+
+
+def _format_parallel_lines(wt_stats: dict[str, dict[str, Any]], id8: str | None = None) -> list[str]:
+    if not wt_stats:
+        return [f"Task worktrees: none{f' for wt-{id8}' if id8 else ''}"]
+    return [f"Task worktree {info['name']}: {info['branch']} | {info['dirty']}" for info in wt_stats.values()]
+
+
+def format_parallel_worktrees(wt_root: Path = WT_ROOT, id8: str | None = None) -> list[str]:
+    return _format_parallel_lines(collect_parallel_wt_stats(wt_root, id8=id8), id8=id8)
+
+
+def format_pending_handoffs(
+    messages: list[dict[str, Any]],
+    dev_chats: list[dict[str, Any]],
+    wt_stats: dict[str, dict[str, Any]],
+    id8: str | None = None,
+) -> list[str]:
+    if not wt_stats:
+        return []
+    replied_ids = {
+        str((m.get("payload") or {}).get("requestId") or "")
+        for m in messages
+        if m.get("type") == "status"
+    }
+    dev_by_id = {str(c.get("id") or "").lower(): c for c in dev_chats}
+    seen: set[tuple[str, str]] = set()
+    lines: list[str] = []
+    target_id8 = id8.lower() if id8 else None
+    for m in messages:
+        msg_id = str(m.get("id") or "")
+        if m.get("type") != "handoff" or not msg_id or msg_id in replied_ids:
+            continue
+        match = TASK_SUBJECT_RE.match(str(m.get("subject") or ""))
+        if not match:
+            continue
+        tid = match.group(1).lower()
+        if tid not in wt_stats or (target_id8 and tid != target_id8):
+            continue
+        to_raw = str(m.get("to") or "")
+        chat_id = (to_raw[len("orca_session_id:") :] if to_raw.startswith("orca_session_id:") else to_raw).lower()
+        if (tid, chat_id) in seen:
+            continue
+        seen.add((tid, chat_id))
+        st = wt_stats[tid]
+        commits = st.get("commits", 0)
+        dirty = st.get("dirty", "unknown")
+        if chat_id in dev_by_id:
+            last = fmt_ts(dev_by_id[chat_id].get("lastActivityAt"))
+            lines.append(
+                f"Pending handoff {tid}: bot:Dev chat:{chat_id} orig={msg_id} last={last} ({commits}c, {dirty})"
+            )
+        else:
+            lines.append(f"Pending handoff {tid}: chat:{chat_id} orig={msg_id} ({commits}c, {dirty})")
+    return lines or ["Pending handoffs: none"]
 
 
 def parse_runtime_procs(ps_out: str) -> list[str]:
@@ -324,7 +381,18 @@ def main(argv: list[str] | None = None) -> int:
         out.append(f"Open agent PRs: unavailable ({gh_err or 'gh error'})")
 
     out.append(format_worktree(id8=id8))
-    out.extend(format_parallel_worktrees(id8=id8))
+    wt_stats = collect_parallel_wt_stats(id8=id8)
+    out.extend(_format_parallel_lines(wt_stats, id8=id8))
+    if wt_stats:
+        rc_in, in_raw, in_err = run_cmd(["orca", "orchestration", "inbox", "--limit", "50", "--json"])
+        rc_dev, dev_raw, dev_err = run_cmd(["orca", "bot", "chats", "--bot", "Dev", "--json"])
+        if rc_in == 0 and rc_dev == 0:
+            msgs = (json.loads(in_raw).get("result") or {}).get("messages") or []
+            chats = (json.loads(dev_raw).get("result") or {}).get("chats") or []
+            out.extend(format_pending_handoffs(msgs, chats, wt_stats, id8=id8))
+        else:
+            err = in_err or dev_err or "orca error"
+            out.append(f"Pending handoffs: unavailable ({err})")
     out.extend(format_gate_tail())
 
     print("\n".join(out))

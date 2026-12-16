@@ -24,6 +24,7 @@ def test_dev_settings_subfences_vyductan_team_for_outbox(
     (dev_root / "install.log").write_text("log\n")
     (dev_root / "install-deadbeef.log").write_text("ephemeral\n")
     (team_root / "custom-sibling").mkdir()
+    (team_root / ".DS_Store").write_text("")
 
     monkeypatch.setattr(install_orca, "HOME", tmp_path)
     cfg = install_orca.build_settings("dev", [])
@@ -51,7 +52,6 @@ def test_dev_settings_subfences_vyductan_team_for_outbox(
         "~/.vyductan-team/tester",
         "~/.vyductan-team/retro",
         "~/.vyductan-team/e2e-stack",
-        "~/.vyductan-team/custom-sibling",
         "~/.vyductan-team/dev/git-worktree.lock",
         "~/.vyductan-team/dev/install.log",
     )
@@ -74,6 +74,15 @@ def test_dev_settings_subfences_vyductan_team_for_outbox(
     assert "Read(~/.vyductan-team/dev/outbox)" not in deny
     assert "~/.vyductan-team/dev/install-deadbeef.log" not in fs["denyRead"]
     assert "Read(~/.vyductan-team/dev/install-deadbeef.log)" not in deny
+    assert "~/.vyductan-team/custom-sibling" not in fs["denyRead"]
+    assert "Read(~/.vyductan-team/custom-sibling)" not in deny
+
+    warnings = install_orca.check_untracked_team_entries(team_root)
+    assert len(warnings) == 1
+    assert "custom-sibling" in warnings[0]
+    assert "outbox" not in warnings[0]
+    assert "install-deadbeef.log" not in warnings[0]
+    assert ".DS_Store" not in warnings[0]
 
 
 def test_parallel_wt_root_and_isolation_rules_in_dev_review_retro() -> None:
