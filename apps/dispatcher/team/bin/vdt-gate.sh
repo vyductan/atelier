@@ -14,7 +14,7 @@ TRUOC=$(wc -l < "$LOG" 2>/dev/null || echo 0)
 if dang_chay; then
   print "gate đang chạy từ trước — chờ lượt ấy"
 else
-  env -i PATH=/Users/vyductan/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin \
+  env -i PATH=/Users/vyductan/.cargo/bin:/Users/vyductan/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin \
     HOME=/Users/vyductan LANG=en_US.UTF-8 USER=vyductan \
     /usr/bin/nohup /usr/bin/python3 "$HERE/vdt_gate.py" >> "$OUT" 2>&1 &
 fi

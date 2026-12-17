@@ -439,3 +439,46 @@ def test_cos_soul_uses_progress_based_rework_policy_with_5_round_fuse() -> None:
     assert "repeats 2 times in a row without progress" in cos_soul
     assert "rework rounds < 5" in cos_soul
 
+
+def test_multi_repo_settings_and_souls_cover_all_8_repos() -> None:
+    repos = install_orca._REPOS.load_repos(install_orca.TEAM / "repos.json", home=install_orca.HOME)
+    assert len(repos) == 8
+
+    dev_cfg = install_orca.build_settings("dev", [])
+    dev_sb = dev_cfg["sandbox"]["filesystem"]
+    dev_deny = set(dev_cfg["permissions"]["deny"])
+    for r in repos.values():
+        assert f"{r.raw_path}/.git/worktrees" in dev_sb["allowWrite"]
+        assert f"{r.raw_path}/.git" in dev_sb["allowRead"]
+        assert f"Edit({r.raw_path}/.git/refs/heads/{r.default_branch})" in dev_deny
+        if r.slug != "vyductan.dev":
+            assert r.raw_path in dev_sb["denyWrite"]
+            assert f"Edit({r.raw_path})" in dev_deny
+    assert "~/Developer/vyductan-wt/*/.env" in dev_sb["denyRead"]
+
+    for bot in ("review", "tester"):
+        cfg = install_orca.build_settings(bot, [])
+        sb = cfg["sandbox"]["filesystem"]
+        for r in repos.values():
+            assert f"{r.raw_path}/.git" in sb["allowRead"]
+            assert r.raw_path in sb["denyWrite"]
+        for sib_tilde in ("~/Developer/vyductan/apps/vyductan.dev", "~/Developer/vyductan/apps/vyductan-react"):
+            assert sib_tilde in sb["allowRead"]
+            assert sib_tilde in sb["denyWrite"]
+            assert f"{sib_tilde}/.env" in sb["denyRead"]
+    tester_cfg = install_orca.build_settings("tester", [])
+    assert "~/Developer/vyductan-wt" in tester_cfg["sandbox"]["filesystem"]["allowRead"]
+    assert "~/Developer/vyductan-wt" in tester_cfg["sandbox"]["filesystem"]["denyWrite"]
+    assert "~/Developer/vyductan-wt/*/.env" in tester_cfg["sandbox"]["filesystem"]["denyRead"]
+
+    retro_cfg = install_orca.build_settings("retro", [])
+    for r in repos.values():
+        assert r.raw_path in retro_cfg["sandbox"]["filesystem"]["allowRead"]
+        assert f"{r.raw_path}/.env" in retro_cfg["sandbox"]["filesystem"]["denyRead"]
+
+    assert "team/repos.json" in install_orca.adapt_soul("cos")
+    assert "fresh-worktree.sh <repo> <id8>" in install_orca.adapt_soul("dev")
+    assert "Mode 1b" in install_orca.adapt_soul("tester")
+    assert "repos.json" in install_orca.adapt_soul("review")
+    assert "repos.json" in install_orca.adapt_soul("retro")
+

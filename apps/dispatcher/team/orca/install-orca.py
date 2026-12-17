@@ -28,6 +28,7 @@ Usage (from apps/dispatcher):  python3 team/orca/install-orca.py [--check]
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import shutil
@@ -42,6 +43,20 @@ SOUL_HOME = "/Users/vyductan"
 BOTS = HOME / ".orca" / "bots"
 WT = "~/Developer/vyductan-agent"
 WT_ROOT = "~/Developer/vyductan-wt"
+
+
+def _load_vdt_repos():
+    path = TEAM / "bin" / "vdt_repos.py"
+    spec = importlib.util.spec_from_file_location("vdt_repos_install", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_REPOS = _load_vdt_repos()
 CLAUDE_SANDBOX_BOTS = frozenset({"cos", "tester", "retro", "ops"})
 OLD_HOME = {  # the bot's OMB folder: where its .mcp.json (token) lives
     "cos": HOME / ".atelier/openmausbot/workspaces/cos",
@@ -75,8 +90,15 @@ def owner_plugins() -> list[str]:
     return sorted(k for k, v in (s.get("enabledPlugins") or {}).items() if v)
 
 
+def _append_unique(items: list[str], value: str) -> None:
+    if value not in items:
+        items.append(value)
+
+
 def build_settings(bot: str, plugins: list[str]) -> dict:
     s = json.loads((TEAM / "settings" / f"{bot}.json").read_text())
+    repos = _REPOS.load_repos(TEAM / "repos.json", home=HOME)
+    sibling_tildes = sorted({repos[sib].raw_path for r in repos.values() for sib in r.sibling_links})
     perms = s.setdefault("permissions", {})
     deny: list[str] = perms.setdefault("deny", [])
     s["enabledPlugins"] = {**{p: False for p in plugins}, **{k: v for k, v in (s.get("enabledPlugins") or {}).items() if not v}}
@@ -149,6 +171,92 @@ def build_settings(bot: str, plugins: list[str]) -> dict:
             if target_wt not in writes:
                 writes.insert(0, target_wt)
         perms["additionalDirectories"] = [WT, WT_ROOT, outbox_tilde]
+
+        _append_unique(deny_reads, f"{WT_ROOT}/*/.env")
+        _append_unique(deny_reads, f"{WT_ROOT}/*/.env.*")
+        for repo in repos.values():
+            rt = repo.raw_path
+            _append_unique(allow_reads, f"{rt}/.git")
+            for sub_git in (
+                f"{rt}/.git/objects",
+                f"{rt}/.git/refs/heads/agent",
+                f"{rt}/.git/logs/refs/heads/agent",
+                f"{rt}/.git/worktrees",
+            ):
+                _append_unique(writes, sub_git)
+            for rule in (
+                f"Edit({rt}/.git/refs/heads/{repo.default_branch})",
+                f"Edit({rt}/.git/refs/heads/{repo.default_branch}.lock)",
+                f"Edit({rt}/.git/packed-refs)",
+                f"Edit({rt}/.git/hooks/**)",
+                f"Edit({rt}/.git/config)",
+                f"Edit({rt}/.git/HEAD)",
+                f"Edit({rt}/.git/info/**)",
+            ):
+                _append_unique(deny, rule)
+            if repo.slug != _REPOS.DEFAULT_REPO:
+                _append_unique(deny, f"Edit({rt})")
+                _append_unique(deny, f"Edit({rt}/**)")
+                _append_unique(deny_writes, rt)
+        for sib_tilde in sibling_tildes:
+            _append_unique(allow_reads, sib_tilde)
+            _append_unique(deny_writes, sib_tilde)
+            _append_unique(deny_reads, f"{sib_tilde}/.env")
+            _append_unique(deny_reads, f"{sib_tilde}/.env.*")
+    elif bot == "review":
+        add_dirs = perms.setdefault("additionalDirectories", [])
+        allows = perms.setdefault("allow", [])
+        fs = s.setdefault("sandbox", {}).setdefault("filesystem", {})
+        allow_reads = fs.setdefault("allowRead", [])
+        deny_reads = fs.setdefault("denyRead", [])
+        deny_writes = fs.setdefault("denyWrite", [])
+        for repo in repos.values():
+            git_tilde = f"{repo.raw_path}/.git"
+            _append_unique(add_dirs, git_tilde)
+            _append_unique(allows, f"Read({git_tilde}/**)")
+            _append_unique(allow_reads, git_tilde)
+            _append_unique(deny_writes, repo.raw_path)
+        for sib_tilde in sibling_tildes:
+            _append_unique(add_dirs, sib_tilde)
+            _append_unique(allows, f"Read({sib_tilde}/**)")
+            _append_unique(allow_reads, sib_tilde)
+            _append_unique(deny_writes, sib_tilde)
+            _append_unique(deny_reads, f"{sib_tilde}/.env")
+            _append_unique(deny_reads, f"{sib_tilde}/.env.*")
+    elif bot == "tester":
+        add_dirs = perms.setdefault("additionalDirectories", [])
+        allows = perms.setdefault("allow", [])
+        fs = s.setdefault("sandbox", {}).setdefault("filesystem", {})
+        allow_reads = fs.setdefault("allowRead", [])
+        deny_reads = fs.setdefault("denyRead", [])
+        deny_writes = fs.setdefault("denyWrite", [])
+        _append_unique(add_dirs, WT_ROOT)
+        _append_unique(allows, f"Read({WT_ROOT}/**)")
+        _append_unique(allow_reads, WT_ROOT)
+        _append_unique(deny_writes, WT_ROOT)
+        _append_unique(deny_reads, f"{WT_ROOT}/*/.env")
+        _append_unique(deny_reads, f"{WT_ROOT}/*/.env.*")
+        for repo in repos.values():
+            git_tilde = f"{repo.raw_path}/.git"
+            _append_unique(add_dirs, git_tilde)
+            _append_unique(allows, f"Read({git_tilde}/**)")
+            _append_unique(allow_reads, git_tilde)
+            _append_unique(deny_writes, repo.raw_path)
+        for sib_tilde in sibling_tildes:
+            _append_unique(add_dirs, sib_tilde)
+            _append_unique(allows, f"Read({sib_tilde}/**)")
+            _append_unique(allow_reads, sib_tilde)
+            _append_unique(deny_writes, sib_tilde)
+            _append_unique(deny_reads, f"{sib_tilde}/.env")
+            _append_unique(deny_reads, f"{sib_tilde}/.env.*")
+    elif bot == "retro":
+        fs = s.setdefault("sandbox", {}).setdefault("filesystem", {})
+        allow_reads = fs.setdefault("allowRead", [])
+        deny_reads = fs.setdefault("denyRead", [])
+        for repo in repos.values():
+            _append_unique(allow_reads, repo.raw_path)
+            _append_unique(deny_reads, f"{repo.raw_path}/.env")
+            _append_unique(deny_reads, f"{repo.raw_path}/.env.*")
     if bot == "cos":
         perms["deny"] = [r for r in deny if r != "Bash"]
         s["hooks"] = {"PreToolUse": [{"matcher": "Bash", "hooks": [{
@@ -353,7 +461,9 @@ def adapt_soul(
     if bot in WORKERS:
         where = (
             f"Your Orca folder is `{bot_dir}`, not the worktree: for a NEW task run "
-            f"`/bin/zsh -f {TEAM}/bin/fresh-worktree.sh <id8>` (where `<id8>` is the first 8 hex chars of the task/retro id), "
+            f"`/bin/zsh -f {TEAM}/bin/fresh-worktree.sh <id8>` (default `vyductan.dev`) or "
+            f"`/bin/zsh -f {TEAM}/bin/fresh-worktree.sh <repo> <id8>` (other repos in `team/repos.json`, "
+            "using the first 8 hex chars of the task/retro id), "
             f"then `cd {HOME}/Developer/vyductan-wt/wt-<id8>` (for REWORK, `cd` into that same `wt-<id8>` folder). "
             if bot == "dev"
             else "Work in the folders this soul names, not in your Orca folder. "

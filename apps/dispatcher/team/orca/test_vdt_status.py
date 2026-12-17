@@ -340,3 +340,73 @@ def test_format_pending_handoffs() -> None:
     assert S.format_pending_handoffs([messages[1], messages[3]], dev_chats, {"0b1a589b": wt_stats["0b1a589b"]}) == [
         "Pending handoffs: none"
     ]
+
+
+def test_parallel_worktrees_show_non_default_repo_tag(tmp_path: Path) -> None:
+    import json
+    import subprocess
+
+    apps = tmp_path / "apps"
+    dc = apps / "design-canvas"
+    dc.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", str(dc)], check=True)
+    for k, v in (("user.email", "t@t"), ("user.name", "t")):
+        subprocess.run(["git", "-C", str(dc), "config", k, v], check=True)
+    (dc / "README.md").write_text("hi\n")
+    subprocess.run(["git", "-C", str(dc), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(dc), "commit", "-qm", "init"], check=True)
+
+    wt_root = tmp_path / "wt"
+    wt = wt_root / "wt-1234abcd"
+    wt_root.mkdir()
+    subprocess.run(["git", "-C", str(dc), "worktree", "add", "-q", "-b", "agent/1234abcd", str(wt), "main"], check=True)
+
+    cfg_path = tmp_path / "repos.json"
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "default": "vyductan.dev",
+                "repos": {
+                    "vyductan.dev": {
+                        "path": str(apps / "vyductan.dev"),
+                        "default_branch": "main",
+                        "base_ref": "origin/main",
+                        "has_remote": True,
+                        "gh_repo": "vyductan/vyductan.dev",
+                        "ship_mode": "github-pr-vercel",
+                        "qa_mode": "vyductan-e2e",
+                        "allow_prefix": ["apps/web/src/"],
+                        "forbidden_regex": "",
+                        "test_file_regex": "",
+                        "pnpm_dir": ".",
+                        "has_cargo": False,
+                        "sibling_links": [],
+                        "required_ci_checks": ["lint"],
+                        "check_steps": [],
+                    },
+                    "design-canvas": {
+                        "path": str(dc),
+                        "default_branch": "main",
+                        "base_ref": "main",
+                        "has_remote": False,
+                        "gh_repo": None,
+                        "ship_mode": "local-merge",
+                        "qa_mode": "check-only",
+                        "allow_prefix": ["crates/"],
+                        "forbidden_regex": "",
+                        "test_file_regex": "",
+                        "pnpm_dir": "web",
+                        "has_cargo": True,
+                        "sibling_links": [],
+                        "required_ci_checks": [],
+                        "check_steps": [["./scripts/check.sh"]],
+                    },
+                },
+            }
+        )
+    )
+    repos = S._REPOS.load_repos(cfg_path, home=tmp_path)
+    stats = S.collect_parallel_wt_stats(wt_root, repos=repos)
+    assert stats["1234abcd"]["repo"] == "design-canvas"
+    lines = S._format_parallel_lines(stats)
+    assert lines == ["Task worktree wt-1234abcd: agent/1234abcd [design-canvas] | clean"]

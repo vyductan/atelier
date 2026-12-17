@@ -41,6 +41,8 @@ out = {
     "why": why,
     "at": datetime.now().strftime("%Y-%m-%d %H:%M"),
 }
+if verdict.get("repo"):
+    out["repo"] = verdict["repo"]
 tmp = pathlib.Path(cf + ".tmp")
 tmp.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
 tmp.replace(cf)

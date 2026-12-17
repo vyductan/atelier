@@ -29,6 +29,20 @@ def _load_vdt_night():
 
 _NIGHT = _load_vdt_night()
 
+
+def _load_vdt_repos():
+    path = Path(__file__).resolve().parents[2] / "bin" / "vdt_repos.py"
+    spec = importlib.util.spec_from_file_location("vdt_repos_status", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_REPOS = _load_vdt_repos()
+
 TZ_VN = dt.timezone(dt.timedelta(hours=7))
 COS_BOT_ID = "95cca24e-bf33-4816-95f4-3afd8d10d14a"
 GH_REPO = "vyductan/vyductan.dev"
@@ -207,15 +221,26 @@ def format_worktree(worktree: Path = DEV_WORKTREE, id8: str | None = None) -> st
     return f"Dev worktree: {cur} | {dirty_str}{extra}"
 
 
-def collect_parallel_wt_stats(wt_root: Path = WT_ROOT, id8: str | None = None) -> dict[str, dict[str, Any]]:
+def collect_parallel_wt_stats(
+    wt_root: Path = WT_ROOT,
+    id8: str | None = None,
+    repos: dict[str, Any] | None = None,
+) -> dict[str, dict[str, Any]]:
     if not wt_root.is_dir():
         return {}
+    if repos is None:
+        try:
+            repos = _REPOS.load_repos()
+        except (OSError, ValueError):
+            repos = {}
     dirs = sorted(p for p in wt_root.iterdir() if p.is_dir() and not p.is_symlink() and p.name.startswith("wt-"))
     if id8:
         dirs = [p for p in dirs if p.name == f"wt-{id8}"]
     stats: dict[str, dict[str, Any]] = {}
     for p in dirs:
         tid = p.name[3:].lower()
+        repo = _REPOS.detect_repo_for_worktree(p, repos) if repos else None
+        base_ref = repo.base_ref if repo is not None else "origin/main"
         rc, head, _ = run_cmd(["git", "-C", str(p), "branch", "--show-current"])
         cur = head if rc == 0 and head else "detached"
         rc_st, st_out, _ = run_cmd(["git", "-C", str(p), "status", "--porcelain"])
@@ -224,16 +249,27 @@ def collect_parallel_wt_stats(wt_root: Path = WT_ROOT, id8: str | None = None) -
             dirty = "clean" if not dirty_lines else f"DIRTY ({len(dirty_lines)})"
         else:
             dirty = "status-unknown"
-        rc_cnt, cnt_out, _ = run_cmd(["git", "-C", str(p), "rev-list", "--count", "origin/main..HEAD"])
+        rc_cnt, cnt_out, _ = run_cmd(["git", "-C", str(p), "rev-list", "--count", f"{base_ref}..HEAD"])
         commits = int(cnt_out) if rc_cnt == 0 and cnt_out.isdigit() else 0
-        stats[tid] = {"name": p.name, "branch": cur, "dirty": dirty, "commits": commits}
+        stats[tid] = {
+            "name": p.name,
+            "branch": cur,
+            "dirty": dirty,
+            "commits": commits,
+            "repo": repo.slug if repo is not None else None,
+        }
     return stats
 
 
 def _format_parallel_lines(wt_stats: dict[str, dict[str, Any]], id8: str | None = None) -> list[str]:
     if not wt_stats:
         return [f"Task worktrees: none{f' for wt-{id8}' if id8 else ''}"]
-    return [f"Task worktree {info['name']}: {info['branch']} | {info['dirty']}" for info in wt_stats.values()]
+    lines: list[str] = []
+    for info in wt_stats.values():
+        repo = info.get("repo")
+        repo_tag = f" [{repo}]" if repo and repo != _REPOS.DEFAULT_REPO else ""
+        lines.append(f"Task worktree {info['name']}: {info['branch']}{repo_tag} | {info['dirty']}")
+    return lines
 
 
 def format_parallel_worktrees(wt_root: Path = WT_ROOT, id8: str | None = None) -> list[str]:
@@ -381,6 +417,25 @@ def main(argv: list[str] | None = None) -> int:
         out.extend(format_pr_rollups(json.loads(gh_raw) or [], id8=id8))
     else:
         out.append(f"Open agent PRs: unavailable ({gh_err or 'gh error'})")
+
+    try:
+        repos = _REPOS.load_repos()
+    except (OSError, ValueError):
+        repos = {}
+    seen_gh = {GH_REPO}
+    for repo in repos.values():
+        if not repo.gh_repo or repo.gh_repo in seen_gh:
+            continue
+        seen_gh.add(repo.gh_repo)
+        rc_r, raw_r, err_r = run_cmd(
+            ["gh", "pr", "list", "-R", repo.gh_repo, "--state", "open", "--json", "number,headRefName,url,statusCheckRollup"]
+        )
+        if rc_r == 0:
+            rollups = format_pr_rollups(json.loads(raw_r) or [], id8=id8)
+            if rollups and not rollups[0].startswith("Open agent PRs: none"):
+                out.extend(f"[{repo.slug}] {ln}" for ln in rollups)
+        else:
+            out.append(f"Open agent PRs ({repo.slug}): unavailable ({err_r or 'gh error'})")
 
     out.append(format_worktree(id8=id8))
     wt_stats = collect_parallel_wt_stats(id8=id8)

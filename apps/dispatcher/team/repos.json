@@ -1,0 +1,262 @@
+{
+  "default": "vyductan.dev",
+  "repos": {
+    "vyductan.dev": {
+      "path": "~/Developer/vyductan/apps/vyductan.dev",
+      "default_branch": "main",
+      "base_ref": "origin/main",
+      "has_remote": true,
+      "gh_repo": "vyductan/vyductan.dev",
+      "ship_mode": "github-pr-vercel",
+      "qa_mode": "vyductan-e2e",
+      "allow_prefix": [
+        "apps/web/src/",
+        "apps/web/tests/",
+        "@acme/ui/src/",
+        "docs/"
+      ],
+      "forbidden_regex": "(^@acme/ui/src/shadcn/|(^|/)(middleware|proxy|instrumentation(-client)?)\\.[a-z]+$)",
+      "test_file_regex": "(^apps/web/tests/|(^|/)[^/]+\\.(test|spec)\\.[a-z]+$)",
+      "pnpm_dir": ".",
+      "has_cargo": false,
+      "sibling_links": [],
+      "required_ci_checks": [
+        "lint",
+        "format",
+        "typecheck",
+        "test-web",
+        "test-ui"
+      ],
+      "check_steps": [],
+      "post_merge_note": ""
+    },
+    "design-canvas": {
+      "path": "~/Developer/vyductan/apps/design-canvas",
+      "default_branch": "main",
+      "base_ref": "main",
+      "has_remote": false,
+      "gh_repo": null,
+      "ship_mode": "local-merge",
+      "qa_mode": "check-only",
+      "allow_prefix": [
+        "crates/",
+        "web/src/",
+        "docs/"
+      ],
+      "forbidden_regex": "(^web/dist/)",
+      "test_file_regex": "((^|/)[^/]+\\.(test|spec)\\.[a-z]+$|(^|/)tests/[^/]+\\.rs$|_tests?\\.rs$)",
+      "pnpm_dir": "web",
+      "has_cargo": true,
+      "sibling_links": [],
+      "required_ci_checks": [],
+      "check_steps": [
+        [
+          "./scripts/check.sh"
+        ]
+      ],
+      "post_merge_note": "Rebuild & restart Design Canvas (:5195): cd ~/Developer/vyductan/apps/design-canvas && cargo build --release, then restart design-canvas in Atelier"
+    },
+    "vn-portfolio": {
+      "path": "~/Developer/vyductan/apps/vn-portfolio",
+      "default_branch": "main",
+      "base_ref": "main",
+      "has_remote": false,
+      "gh_repo": null,
+      "ship_mode": "local-merge",
+      "qa_mode": "check-only",
+      "allow_prefix": [
+        "src/",
+        "server/",
+        "docs/"
+      ],
+      "forbidden_regex": "",
+      "test_file_regex": "(^|/)[^/]+\\.(test|spec)\\.[a-z]+$",
+      "pnpm_dir": ".",
+      "has_cargo": false,
+      "sibling_links": [],
+      "required_ci_checks": [],
+      "check_steps": [
+        [
+          "pnpm",
+          "run",
+          "check"
+        ]
+      ],
+      "post_merge_note": "Reload VN Portfolio (:5185) if running: touch ~/Developer/vyductan/apps/vn-portfolio/vite.config.ts"
+    },
+    "vyductan-react": {
+      "path": "~/Developer/vyductan/apps/vyductan-react",
+      "default_branch": "main",
+      "base_ref": "origin/main",
+      "has_remote": true,
+      "gh_repo": "vyductan/vyductan-react",
+      "ship_mode": "github-pr",
+      "qa_mode": "check-only",
+      "allow_prefix": [
+        "@acme/ui/src/",
+        "apps/www/src/",
+        "apps/vite-app/src/",
+        "docs/"
+      ],
+      "forbidden_regex": "(^@acme/ui/src/shadcn/)",
+      "test_file_regex": "(^|/)[^/]+\\.(test|spec)\\.[a-z]+$",
+      "pnpm_dir": ".",
+      "has_cargo": false,
+      "sibling_links": [],
+      "required_ci_checks": [
+        "lint",
+        "format",
+        "typecheck",
+        "test",
+        "test-browser"
+      ],
+      "check_steps": [
+        [
+          "pnpm",
+          "lint"
+        ],
+        [
+          "pnpm",
+          "format"
+        ],
+        [
+          "pnpm",
+          "typecheck"
+        ],
+        [
+          "pnpm",
+          "-F",
+          "@acme/ui",
+          "test:unit"
+        ]
+      ],
+      "post_merge_note": ""
+    },
+    "antigravity-in-chrome": {
+      "path": "~/Developer/vyductan/apps/antigravity-in-chrome",
+      "default_branch": "main",
+      "base_ref": "origin/main",
+      "has_remote": true,
+      "gh_repo": "vyductan/antigravity-in-chrome",
+      "ship_mode": "github-pr",
+      "qa_mode": "check-only",
+      "allow_prefix": [
+        "src/",
+        "test/",
+        "public/",
+        "docs/"
+      ],
+      "forbidden_regex": "",
+      "test_file_regex": "(^test/|(^|/)[^/]+\\.(test|spec)\\.[a-z]+$)",
+      "pnpm_dir": ".",
+      "has_cargo": false,
+      "sibling_links": [],
+      "required_ci_checks": [
+        "check"
+      ],
+      "check_steps": [
+        [
+          "pnpm",
+          "run",
+          "check"
+        ]
+      ],
+      "post_merge_note": "Pull main locally, run pnpm run build, and click Reload in chrome://extensions if src/extension/ or public/ changed"
+    },
+    "test-lab": {
+      "path": "~/Developer/vyductan/apps/test-lab",
+      "default_branch": "main",
+      "base_ref": "main",
+      "has_remote": false,
+      "gh_repo": null,
+      "ship_mode": "local-merge",
+      "qa_mode": "check-only",
+      "allow_prefix": [
+        "src/",
+        "server/",
+        "kits/"
+      ],
+      "forbidden_regex": "",
+      "test_file_regex": "(^|/)[^/]+\\.(test|spec)\\.[a-z]+$",
+      "pnpm_dir": ".",
+      "has_cargo": false,
+      "sibling_links": [],
+      "required_ci_checks": [],
+      "check_steps": [
+        [
+          "pnpm",
+          "typecheck"
+        ],
+        [
+          "pnpm",
+          "test"
+        ]
+      ],
+      "post_merge_note": "Restart Test Lab (:5180) in Atelier if server/ changed"
+    },
+    "vscode-excalidraw": {
+      "path": "~/Developer/vyductan/apps/vscode-excalidraw",
+      "default_branch": "main",
+      "base_ref": "main",
+      "has_remote": false,
+      "gh_repo": null,
+      "ship_mode": "local-merge",
+      "qa_mode": "check-only",
+      "allow_prefix": [
+        "src/",
+        "webview/",
+        "shared/",
+        "mcp/",
+        "docs/"
+      ],
+      "forbidden_regex": "",
+      "test_file_regex": "(^|/)[^/]+\\.(test|spec)\\.[a-z]+$",
+      "pnpm_dir": ".",
+      "has_cargo": false,
+      "sibling_links": [
+        "vyductan.dev"
+      ],
+      "required_ci_checks": [],
+      "check_steps": [
+        [
+          "pnpm",
+          "run",
+          "check"
+        ]
+      ],
+      "post_merge_note": "Install extension locally if needed: cd ~/Developer/vyductan/apps/vscode-excalidraw && pnpm install:local, then Developer: Reload Window"
+    },
+    "vscode-md": {
+      "path": "~/Developer/vyductan/apps/vscode-md",
+      "default_branch": "main",
+      "base_ref": "origin/main",
+      "has_remote": true,
+      "gh_repo": "vyductan/vscode-md",
+      "ship_mode": "github-pr",
+      "qa_mode": "check-only",
+      "allow_prefix": [
+        "src/",
+        "webview/",
+        "docs/"
+      ],
+      "forbidden_regex": "",
+      "test_file_regex": "(^|/)[^/]+\\.(test|spec)\\.[a-z]+$",
+      "pnpm_dir": ".",
+      "has_cargo": false,
+      "sibling_links": [
+        "vyductan-react"
+      ],
+      "required_ci_checks": [
+        "check"
+      ],
+      "check_steps": [
+        [
+          "pnpm",
+          "run",
+          "check"
+        ]
+      ],
+      "post_merge_note": "Pull main & install locally if needed: cd ~/Developer/vyductan/apps/vscode-md && pnpm install:local, then Developer: Reload Window"
+    }
+  }
+}

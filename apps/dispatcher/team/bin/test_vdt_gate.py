@@ -491,3 +491,313 @@ def test_synthetic_retro_id_pr_body_and_worktree_cleanup(world) -> None:
     assert not wt.exists()
     branches = sh(world["repo"], "branch", "--list", "agent/abcd1234")
     assert branches == ""
+
+
+@pytest.fixture
+def multi_repo_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    apps = tmp_path / "apps"
+    sib_repo = apps / "vyductan.dev"
+    sib_repo.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", str(sib_repo)], check=True)
+    for k, v in (("user.email", "t@t"), ("user.name", "t")):
+        subprocess.run(["git", "-C", str(sib_repo), "config", k, v], check=True)
+    (sib_repo / "shared.txt").write_text("shared-ok\n")
+    sh(sib_repo, "add", "-A")
+    sh(sib_repo, "commit", "-qm", "init sib")
+
+    local_repo = apps / "vscode-excalidraw"
+    local_repo.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", str(local_repo)], check=True)
+    for k, v in (("user.email", "t@t"), ("user.name", "t")):
+        subprocess.run(["git", "-C", str(local_repo), "config", k, v], check=True)
+    (local_repo / "src").mkdir()
+    (local_repo / "src" / "app.ts").write_text("v1\n")
+    (local_repo / "src" / "other.ts").write_text("keep\n")
+    sh(local_repo, "add", "-A")
+    sh(local_repo, "commit", "-qm", "init local")
+
+    gh_origin = tmp_path / "gh_origin.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(gh_origin)], check=True)
+    gh_repo = apps / "antigravity-in-chrome"
+    subprocess.run(["git", "clone", "-q", str(gh_origin), str(gh_repo)], check=True)
+    for k, v in (("user.email", "t@t"), ("user.name", "t")):
+        subprocess.run(["git", "-C", str(gh_repo), "config", k, v], check=True)
+    (gh_repo / "src").mkdir()
+    (gh_repo / "src" / "hub.ts").write_text("hub\n")
+    sh(gh_repo, "add", "-A")
+    sh(gh_repo, "commit", "-qm", "init gh")
+    sh(gh_repo, "push", "-q", "origin", "main")
+
+    import sys
+
+    check_script = (
+        "import pathlib, sys; "
+        "assert pathlib.Path('../vyductan.dev/shared.txt').read_text().strip() == 'shared-ok'; "
+        "txt = pathlib.Path('src/app.ts').read_text().strip(); "
+        "sys.exit(1 if txt == 'FAIL_CHECK' else 0)"
+    )
+    repos_cfg = tmp_path / "repos.json"
+    repos_cfg.write_text(
+        json.dumps(
+            {
+                "default": "vyductan.dev",
+                "repos": {
+                    "vyductan.dev": {
+                        "path": str(sib_repo),
+                        "default_branch": "main",
+                        "base_ref": "main",
+                        "has_remote": False,
+                        "gh_repo": None,
+                        "ship_mode": "local-merge",
+                        "qa_mode": "check-only",
+                        "allow_prefix": ["apps/web/src/"],
+                        "forbidden_regex": "",
+                        "test_file_regex": "",
+                        "pnpm_dir": "",
+                        "has_cargo": False,
+                        "sibling_links": [],
+                        "required_ci_checks": [],
+                        "check_steps": [[sys.executable, "-c", "pass"]],
+                        "post_merge_note": "",
+                    },
+                    "vscode-excalidraw": {
+                        "path": str(local_repo),
+                        "default_branch": "main",
+                        "base_ref": "main",
+                        "has_remote": False,
+                        "gh_repo": None,
+                        "ship_mode": "local-merge",
+                        "qa_mode": "check-only",
+                        "allow_prefix": ["src/", "mcp/"],
+                        "forbidden_regex": "",
+                        "test_file_regex": r"(^|/)[^/]+\.(test|spec)\.[a-z]+$",
+                        "pnpm_dir": "",
+                        "has_cargo": False,
+                        "sibling_links": ["vyductan.dev"],
+                        "required_ci_checks": [],
+                        "check_steps": [[sys.executable, "-c", check_script]],
+                        "post_merge_note": "Run pnpm install:local and Reload Window",
+                    },
+                    "antigravity-in-chrome": {
+                        "path": str(gh_repo),
+                        "default_branch": "main",
+                        "base_ref": "origin/main",
+                        "has_remote": True,
+                        "gh_repo": "vyductan/antigravity-in-chrome",
+                        "ship_mode": "github-pr",
+                        "qa_mode": "check-only",
+                        "allow_prefix": ["src/", "test/"],
+                        "forbidden_regex": "",
+                        "test_file_regex": r"(^test/|(^|/)[^/]+\.(test|spec)\.[a-z]+$)",
+                        "pnpm_dir": "",
+                        "has_cargo": False,
+                        "sibling_links": [],
+                        "required_ci_checks": ["check"],
+                        "check_steps": [],
+                        "post_merge_note": "Reload extension in chrome://extensions",
+                    },
+                },
+            }
+        )
+    )
+
+    state = tmp_path / "gate"
+    verdicts = tmp_path / "verdicts"
+    test_verdicts = verdicts / "test"
+    countersigns = tmp_path / "countersign"
+    wt_root = tmp_path / "vyductan-wt"
+    verdicts.mkdir()
+    test_verdicts.mkdir()
+    countersigns.mkdir()
+    wt_root.mkdir()
+
+    for name, value in {
+        "REPOS_CONFIG": repos_cfg,
+        "WT_ROOT": wt_root,
+        "VERDICTS": verdicts,
+        "TEST_VERDICTS": test_verdicts,
+        "COUNTERSIGNS": countersigns,
+        "STATE": state,
+        "PNPM_STORE": tmp_path / "pnpm-store",
+        "CI_POLL_INTERVAL_S": 0.0,
+        "DEPLOY_WAIT_LIMIT_S": 0.05,
+        "CI_WAIT_LIMIT_S": 5.0,
+    }.items():
+        monkeypatch.setattr(G, name, value)
+
+    pings: list[str] = []
+    monkeypatch.setattr(G, "ping", lambda title, msg: pings.append(f"{title}: {msg}"))
+    monkeypatch.setattr(G, "deploy_state", lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("deploy_state should not run for github-pr")))
+
+    return {
+        "tmp_path": tmp_path,
+        "sib_repo": sib_repo,
+        "local_repo": local_repo,
+        "gh_origin": gh_origin,
+        "gh_repo": gh_repo,
+        "wt_root": wt_root,
+        "verdicts": verdicts,
+        "test_verdicts": test_verdicts,
+        "state": state,
+        "pings": pings,
+    }
+
+
+def _make_wt_commit(repo_dir: Path, wt_root: Path, id8: str, files: dict[str, str]) -> tuple[Path, str]:
+    wt = wt_root / f"wt-{id8}"
+    subprocess.run(["git", "-C", str(repo_dir), "worktree", "add", "-q", "-b", f"agent/{id8}", str(wt), "main"], check=True)
+    for rel, text in files.items():
+        (wt / rel).parent.mkdir(parents=True, exist_ok=True)
+        (wt / rel).write_text(text)
+    (wt / ".audit").mkdir(exist_ok=True)
+    (wt / ".audit" / f"agent__{id8}.tsv").write_text("time\tstep\n1\tverify\n")
+    sh(wt, "add", *files.keys())
+    sh(wt, "commit", "-qm", f"feat: {id8}")
+    return wt, sh(wt, "rev-parse", "HEAD")
+
+
+def test_local_merge_dirty_busy_then_clean_merges_and_cleans_up(multi_repo_world) -> None:
+    w = multi_repo_world
+    id8 = "a1b2c3d4"
+    wt, sha = _make_wt_commit(w["local_repo"], w["wt_root"], id8, {"src/app.ts": "v2\n"})
+    (w["verdicts"] / f"agent__{id8}.json").write_text(
+        json.dumps({"branch": f"agent/{id8}", "sha": sha, "verdict": "pass", "task": f"{id8}-0000-0000-0000-000000000000", "repo": "vscode-excalidraw"})
+    )
+    (w["test_verdicts"] / f"agent__{id8}.json").write_text(
+        json.dumps({"branch": f"agent/{id8}", "sha": sha, "verdict": "pass", "task": id8, "repo": "vscode-excalidraw"})
+    )
+
+    main_before = sh(w["local_repo"], "rev-parse", "HEAD")
+    (w["local_repo"] / "dirty.txt").write_text("uncommitted")
+    G.main([])
+    assert sh(w["local_repo"], "rev-parse", "HEAD") == main_before
+    assert (w["verdicts"] / f"agent__{id8}.json").exists()
+    assert wt.exists()
+    (w["local_repo"] / "dirty.txt").unlink()
+
+    # Main advances elsewhere -> byte-exact rebase + check + ff merge + post_merge_note + cleanup
+    (w["local_repo"] / "src" / "other.ts").write_text("updated\n")
+    sh(w["local_repo"], "add", "src/other.ts")
+    sh(w["local_repo"], "commit", "-qm", "main advance")
+
+    G.main([])
+    assert outcome(w["state"]) == ["deployed"]
+    assert (w["local_repo"] / "src" / "app.ts").read_text() == "v2\n"
+    assert (w["local_repo"] / "src" / "other.ts").read_text() == "updated\n"
+    assert not wt.exists()
+    assert sh(w["local_repo"], "branch", "--list", f"agent/{id8}") == ""
+    assert (w["state"] / "audit" / f"agent__{id8}.tsv").is_file()
+    gate_log = (w["state"] / "gate.log").read_text()
+    assert "LOCAL MERGED" in gate_log
+    assert "NHẮC NGƯỜI DÙNG: Run pnpm install:local and Reload Window" in gate_log
+
+
+def test_local_merge_failing_check_settles_ci_failed_and_blocks_forbidden_paths(multi_repo_world) -> None:
+    w = multi_repo_world
+    id_fail = "b2c3d4e5"
+    _wt1, sha1 = _make_wt_commit(w["local_repo"], w["wt_root"], id_fail, {"src/app.ts": "FAIL_CHECK\n"})
+    (w["verdicts"] / f"agent__{id_fail}.json").write_text(
+        json.dumps({"branch": f"agent/{id_fail}", "sha": sha1, "verdict": "pass", "task": id_fail, "repo": "vscode-excalidraw"})
+    )
+    (w["test_verdicts"] / f"agent__{id_fail}.json").write_text(
+        json.dumps({"branch": f"agent/{id_fail}", "sha": sha1, "verdict": "pass", "task": id_fail, "repo": "vscode-excalidraw"})
+    )
+    main_before = sh(w["local_repo"], "rev-parse", "HEAD")
+    G.main([])
+    assert sh(w["local_repo"], "rev-parse", "HEAD") == main_before
+    assert outcome(w["state"]) == ["ci_failed"]
+
+    id_bad = "c3d4e5f6"
+    _wt2, sha2 = _make_wt_commit(w["local_repo"], w["wt_root"], id_bad, {"Cargo.toml": "[package]\n"})
+    (w["verdicts"] / f"agent__{id_bad}.json").write_text(
+        json.dumps({"branch": f"agent/{id_bad}", "sha": sha2, "verdict": "pass", "task": id_bad, "repo": "vscode-excalidraw"})
+    )
+    (w["test_verdicts"] / f"agent__{id_bad}.json").write_text(
+        json.dumps({"branch": f"agent/{id_bad}", "sha": sha2, "verdict": "pass", "task": id_bad, "repo": "vscode-excalidraw"})
+    )
+    G.main([])
+    assert "refused" in outcome(w["state"])
+
+    # Worktree belongs to sib_repo (vyductan.dev), verdict claims vscode-excalidraw -> refused
+    id_mis = "d4e5f6a7"
+    _wt3, sha3 = _make_wt_commit(w["sib_repo"], w["wt_root"], id_mis, {"src/app.ts": "v2\n"})
+    (w["verdicts"] / f"agent__{id_mis}.json").write_text(
+        json.dumps({"branch": f"agent/{id_mis}", "sha": sha3, "verdict": "pass", "task": id_mis, "repo": "vscode-excalidraw"})
+    )
+    (w["test_verdicts"] / f"agent__{id_mis}.json").write_text(
+        json.dumps({"branch": f"agent/{id_mis}", "sha": sha3, "verdict": "pass", "task": id_mis, "repo": "vscode-excalidraw"})
+    )
+    G.main([])
+    assert outcome(w["state"]).count("refused") == 2
+
+
+def test_github_pr_non_default_repo_skips_vercel_and_merges(multi_repo_world, monkeypatch: pytest.MonkeyPatch) -> None:
+    w = multi_repo_world
+    id8 = "e5f6a7b8"
+    wt, sha = _make_wt_commit(w["gh_repo"], w["wt_root"], id8, {"src/hub.ts": "hub v2\n"})
+    (w["verdicts"] / f"agent__{id8}.json").write_text(
+        json.dumps({"branch": f"agent/{id8}", "sha": sha, "verdict": "pass", "task": id8, "repo": "antigravity-in-chrome"})
+    )
+    (w["test_verdicts"] / f"agent__{id8}.json").write_text(
+        json.dumps({"branch": f"agent/{id8}", "sha": sha, "verdict": "pass", "task": id8, "repo": "antigravity-in-chrome"})
+    )
+
+    seen_gh_repos: list[str | None] = []
+    pr_state: dict[str, dict] = {}
+
+    def fake_find(branch: str, *, gh_repo: str | None = None):
+        seen_gh_repos.append(gh_repo)
+        return pr_state.get(branch)
+
+    def fake_create(branch: str, title: str, body: str, *, gh_repo: str | None = None):
+        seen_gh_repos.append(gh_repo)
+        pr_state[branch] = {
+            "number": 7,
+            "url": f"https://github.com/{gh_repo}/pull/7",
+            "state": "OPEN",
+            "headRefName": branch,
+            "headRefOid": sha,
+            "baseRefName": "main",
+            "mergeable": "MERGEABLE",
+            "mergeCommit": None,
+            "body": body,
+        }
+        return {"number": 7, "url": pr_state[branch]["url"], "headRefOid": sha}
+
+    def fake_checks(check_sha: str, *, gh_repo: str | None = None):
+        seen_gh_repos.append(gh_repo)
+        return [{"id": 1, "name": "check", "status": "completed", "conclusion": "success", "app": {"slug": "github-actions"}}]
+
+    def fake_view(pr_num: int, *, gh_repo: str | None = None):
+        seen_gh_repos.append(gh_repo)
+        return dict(next(iter(pr_state.values())))
+
+    def fake_merge(pr_num: int, head_sha: str, *, gh_repo: str | None = None):
+        seen_gh_repos.append(gh_repo)
+        pr = next(iter(pr_state.values()))
+        wt_m = w["tmp_path"] / "gh_merge"
+        subprocess.run(["git", "clone", "-q", str(w["gh_origin"]), str(wt_m)], check=True)
+        sh(wt_m, "config", "user.email", "gh@gh")
+        sh(wt_m, "config", "user.name", "gh")
+        sh(wt_m, "fetch", "-q", "origin", pr["headRefName"])
+        sh(wt_m, "merge", "--squash", "-q", "FETCH_HEAD")
+        sh(wt_m, "commit", "-qm", "squash (#7)")
+        merge_sha = sh(wt_m, "rev-parse", "HEAD")
+        sh(wt_m, "push", "-q", "origin", "main")
+        pr["state"] = "MERGED"
+        pr["mergeCommit"] = {"oid": merge_sha}
+
+    monkeypatch.setattr(G, "find_open_pr", fake_find)
+    monkeypatch.setattr(G, "create_pr", fake_create)
+    monkeypatch.setattr(G, "get_ci_checks", fake_checks)
+    monkeypatch.setattr(G, "get_pr_view", fake_view)
+    monkeypatch.setattr(G, "merge_pr", fake_merge)
+
+    G.main([])
+    assert outcome(w["state"]) == ["deployed"]
+    assert all(r == "vyductan/antigravity-in-chrome" for r in seen_gh_repos)
+    assert "Repo: `antigravity-in-chrome`" in pr_state[f"agent/{id8}"]["body"]
+    assert not wt.exists()
+    gate_log = (w["state"] / "gate.log").read_text()
+    assert "MERGED: PR #7" in gate_log
+    assert "Reload extension in chrome://extensions" in gate_log

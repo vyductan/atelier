@@ -9,6 +9,8 @@ emulate -L zsh
 W=/Users/vyductan/Developer/vyductan-agent
 WT_ROOT=/Users/vyductan/Developer/vyductan-wt
 D=/Users/vyductan/.vyductan-team/verdicts/test
+REPOS_JSON=/Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/repos.json
+VDT_REPOS=/Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt_repos.py
 if [[ $# -ne 3 || ! "$1" =~ '^(pass|fail|cannot|env)$' || ! "$2" =~ '^[0-9a-f]{8}(-[0-9a-f-]+)?$' || ! "$3" =~ '^[0-9a-f]{40}$' ]]; then
   print -u2 "dùng: tester-verdict.sh <pass|fail|cannot|env> <task id> <sha đã test>"
   exit 2
@@ -28,7 +30,23 @@ if [[ "$S" != "$3" ]]; then
   print -u2 "HEAD là $S, Tester chạy $3: nhánh đã đổi sau khi test — kiểm lại"
   exit 2
 fi
+REPO_SLUG=""
+if [[ -f "$REPOS_JSON" && -f "$VDT_REPOS" ]]; then
+  REPO_SLUG="$(/usr/bin/python3 -I "$VDT_REPOS" detect-wt "$WT" --config "$REPOS_JSON" 2>/dev/null || true)"
+fi
 mkdir -p "$D" || exit 2
 F="$D/${B//\//__}.json"
-print -r -- "{\"branch\": \"$B\", \"sha\": \"$3\", \"verdict\": \"$1\", \"task\": \"$2\", \"at\": \"$(date '+%Y-%m-%d %H:%M')\"}" > "$F.tmp" \
-  && mv "$F.tmp" "$F" && print "đã ghi: $1 cho $B @ $S"
+/usr/bin/python3 -I - "$F" "$B" "$3" "$1" "$2" "$(date '+%Y-%m-%d %H:%M')" "$REPO_SLUG" <<'PY' && print "đã ghi: $1 cho $B @ $S"
+import json
+import pathlib
+import sys
+
+f, branch, sha, verdict, task, at, repo = sys.argv[1:8]
+out = {"branch": branch, "sha": sha, "verdict": verdict, "task": task, "at": at}
+if repo:
+    out["repo"] = repo
+target = pathlib.Path(f)
+tmp = pathlib.Path(f + ".tmp")
+tmp.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+tmp.replace(target)
+PY

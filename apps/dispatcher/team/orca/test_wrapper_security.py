@@ -13,11 +13,14 @@ SHELL_WRAPPERS = (
     TEAM_DIR / "bin" / "vdt-qa-browser.sh",
     TEAM_DIR / "bin" / "vdt-night.sh",
     TEAM_DIR / "bin" / "vdt-countersign.sh",
+    TEAM_DIR / "bin" / "review-verdict.sh",
+    TEAM_DIR / "bin" / "tester-verdict.sh",
     TEAM_DIR / "orca" / "bin" / "vdt-bot-item.sh",
     TEAM_DIR / "orca" / "bin" / "orca-reply.sh",
 )
 
 PYTHON_WRAPPERS = (
+    TEAM_DIR / "bin" / "vdt_repos.py",
     TEAM_DIR / "bin" / "vdt_qa_browser.py",
     TEAM_DIR / "bin" / "vdt_night.py",
     TEAM_DIR / "bin" / "vdt_gate.py",
@@ -76,6 +79,7 @@ def test_gated_python_wrappers_never_use_shell_true() -> None:
 
 def test_wrapper_id_regexes_reject_flag_injection() -> None:
     modules = (
+        ("vdt_repos_sec", TEAM_DIR / "bin" / "vdt_repos.py"),
         ("vdt_qa_browser_sec", TEAM_DIR / "bin" / "vdt_qa_browser.py"),
         ("vdt_bot_item_sec", TEAM_DIR / "orca" / "bin" / "vdt_bot_item.py"),
     )

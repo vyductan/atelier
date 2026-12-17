@@ -99,3 +99,69 @@ def test_parallel_wt_root_tester_verdicts_do_not_collide(wt: Path, tmp_path: Pat
         assert r.returncode == 0, r.stderr
         d = json.loads((tmp_path / "tv" / f"agent__{id8}.json").read_text())
         assert (d["branch"], d["sha"], d["verdict"]) == (f"agent/{id8}", sha, "pass")
+
+
+def test_records_repo_from_worktree_and_ignores_env_spoof(tmp_path: Path) -> None:
+    repo = tmp_path / "vn-portfolio"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+    for k, v in (("user.email", "t@t"), ("user.name", "t")):
+        subprocess.run(["git", "-C", str(repo), "config", k, v], check=True)
+    (repo / "README.md").write_text("hi\n")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "init"], check=True)
+
+    wt_root = tmp_path / "wt_root"
+    wt = wt_root / "wt-778899aa"
+    wt_root.mkdir()
+    subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", "-b", "agent/778899aa", str(wt), "main"], check=True)
+    sha = subprocess.run(["git", "-C", str(wt), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+
+    repos_json = tmp_path / "repos.json"
+    repos_json.write_text(
+        json.dumps(
+            {
+                "default": "vn-portfolio",
+                "repos": {
+                    "vn-portfolio": {
+                        "path": str(repo),
+                        "default_branch": "main",
+                        "base_ref": "main",
+                        "has_remote": False,
+                        "gh_repo": None,
+                        "ship_mode": "local-merge",
+                        "qa_mode": "check-only",
+                        "allow_prefix": ["src/", "server/"],
+                        "forbidden_regex": "",
+                        "test_file_regex": "",
+                        "pnpm_dir": ".",
+                        "has_cargo": False,
+                        "sibling_links": [],
+                        "required_ci_checks": [],
+                        "check_steps": [["pnpm", "run", "check"]],
+                    }
+                },
+            }
+        )
+    )
+
+    src = (HERE / "tester-verdict.sh").read_text()
+    src = src.replace("W=/Users/vyductan/Developer/vyductan-agent", f"W={wt}")
+    src = src.replace("WT_ROOT=/Users/vyductan/Developer/vyductan-wt", f"WT_ROOT={wt_root}")
+    src = src.replace("D=/Users/vyductan/.vyductan-team/verdicts/test", f"D={tmp_path / 'tv'}")
+    src = src.replace(
+        "REPOS_JSON=/Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/repos.json",
+        f"REPOS_JSON={repos_json}",
+    )
+    copy = tmp_path / "tester-verdict-repo.sh"
+    copy.write_text(src)
+    r = subprocess.run(
+        ["/bin/zsh", "-f", str(copy), "pass", "778899aa-0000-0000-0000-000000000000", sha],
+        env={**os.environ, "REPO_SLUG": "atelier", "REPOS_JSON": "/tmp/fake.json"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r.returncode == 0, r.stderr
+    d = json.loads((tmp_path / "tv" / "agent__778899aa.json").read_text())
+    assert d["repo"] == "vn-portfolio"
+    assert d["sha"] == sha

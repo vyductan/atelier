@@ -159,7 +159,22 @@
         "~/Developer/vyductan-agent/.env",
         "~/Developer/vyductan-agent/.env.local-db",
         "~/Developer/vyductan/apps/vyductan.dev/packages/claude-plugins/vyductan-tasks/.mcp.json",
-        "~/Developer/vyductan-agent/packages/claude-plugins/vyductan-tasks/.mcp.json"
+        "~/Developer/vyductan-agent/packages/claude-plugins/vyductan-tasks/.mcp.json",
+        "~/Developer/vyductan/apps/vyductan.dev/.env.*",
+        "~/Developer/vyductan/apps/design-canvas/.env",
+        "~/Developer/vyductan/apps/design-canvas/.env.*",
+        "~/Developer/vyductan/apps/vn-portfolio/.env",
+        "~/Developer/vyductan/apps/vn-portfolio/.env.*",
+        "~/Developer/vyductan/apps/vyductan-react/.env",
+        "~/Developer/vyductan/apps/vyductan-react/.env.*",
+        "~/Developer/vyductan/apps/antigravity-in-chrome/.env",
+        "~/Developer/vyductan/apps/antigravity-in-chrome/.env.*",
+        "~/Developer/vyductan/apps/test-lab/.env",
+        "~/Developer/vyductan/apps/test-lab/.env.*",
+        "~/Developer/vyductan/apps/vscode-excalidraw/.env",
+        "~/Developer/vyductan/apps/vscode-excalidraw/.env.*",
+        "~/Developer/vyductan/apps/vscode-md/.env",
+        "~/Developer/vyductan/apps/vscode-md/.env.*"
       ],
       "allowRead": [
         "~/.config/git",
@@ -183,7 +198,14 @@
         "~/.claude/projects/-Users-vyductan-Developer-vyductan",
         "~/.claude/projects/-Users-vyductan-Developer-vyductan-apps-vyductan-dev",
         "~/Library/Application Support/orca/agy-sessions",
-        "~/.codex/sessions"
+        "~/.codex/sessions",
+        "~/Developer/vyductan/apps/design-canvas",
+        "~/Developer/vyductan/apps/vn-portfolio",
+        "~/Developer/vyductan/apps/vyductan-react",
+        "~/Developer/vyductan/apps/antigravity-in-chrome",
+        "~/Developer/vyductan/apps/test-lab",
+        "~/Developer/vyductan/apps/vscode-excalidraw",
+        "~/Developer/vyductan/apps/vscode-md"
       ],
       "denyWrite": [
         "~/.vyductan-team/retro/.claude",

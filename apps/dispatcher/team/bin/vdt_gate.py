@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Merge-and-deploy gate for vyductan.dev (CoS runs via team/bin/vdt-gate.sh).
+"""Merge-and-deploy gate for vyductan multi-repo team (CoS runs via team/bin/vdt-gate.sh).
 
-    python3 team/bin/vdt_gate.py                         # one pass: PR -> CI -> merge -> deploy
+    python3 team/bin/vdt_gate.py                         # one pass across queued verdicts
     python3 team/bin/vdt_gate.py --check                 # say what would run, touch nothing
     python3 team/bin/vdt_gate.py --validate-e2e <br> <sha>  # pre-merge e2e-stack allowlist check
 
@@ -9,26 +9,23 @@ Inputs:
 - `~/.vyductan-team/verdicts/<branch>.json` written ONLY by `review-verdict.sh` (`verdict == "pass"`).
 - `~/.vyductan-team/verdicts/test/<branch>.json` written ONLY by `tester-verdict.sh` (`pass` or `cannot`).
 - `~/.vyductan-team/countersign/<branch>.json` written ONLY by `vdt-countersign.sh` when existing
-  test files (`apps/web/tests/**` or `*.test.*`/`*.spec.*`) are modified or deleted.
+  test files (`apps/web/tests/**` or repo-matched `test_file_regex`) are modified or deleted.
 
-Pipeline for a passed branch:
-1. Verify `agent/<8 hex>`, exact SHA (or byte-exact Dev rebase), allowlist (`ALLOWED_PREFIX` minus
-   `FORBIDDEN_IN_ALLOWED`), regular files only, Tester verdict (`pass` or `cannot`), and CoS
-   countersign when modifying/deleting existing tests.
-2. Replay commits cleanly onto `origin/main` in a temp worktree if `main` moved in OTHER files.
-3. Push `refs/heads/<branch>` to `origin` (non-force, or `--force-with-lease` if rebased over a SHA
-   this gate itself previously pushed), create or reuse GitHub PR against `main`.
-4. Wait for all 5 required GitHub Actions jobs (`lint`, `format`, `typecheck`, `test-web`, `test-ui`);
-   auto-rerun failed workflow run ONCE to clear transient flakes; on repeat failure, settle `ci_failed`.
-5. Confirm PR OPEN + mergeable + exact head SHA, squash-merge with `--match-head-commit`, read back
-   `state == "MERGED"` + `mergeCommit.oid`, and watch Vercel production deploy `READY`/`failure`.
+Pipelines by repo `ship_mode` (`team/repos.json`):
+- `github-pr-vercel` (`vyductan.dev`): push branch -> GitHub PR -> CI -> squash-merge -> watch Vercel deploy.
+- `github-pr` (`vyductan-react`, `antigravity-in-chrome`, `vscode-md`): push branch -> GitHub PR -> CI -> squash-merge.
+- `local-merge` (`design-canvas`, `vn-portfolio`, `test-lab`, `vscode-excalidraw`): check clean main ->
+  detached temp worktree check -> fast-forward merge into local `main` -> post-merge notice.
 """
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import fcntl
+import importlib.util
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -36,16 +33,27 @@ import sys
 import tempfile
 import time
 import urllib.request
-from datetime import datetime
-from pathlib import Path
+
+try:
+    import vdt_repos as R
+except ImportError:
+    _REPOS_MOD_PATH = Path(__file__).resolve().with_name("vdt_repos.py")
+    _SPEC = importlib.util.spec_from_file_location("vdt_repos", _REPOS_MOD_PATH)
+    assert _SPEC and _SPEC.loader
+    R = importlib.util.module_from_spec(_SPEC)
+    sys.modules["vdt_repos"] = R
+    _SPEC.loader.exec_module(R)
 
 HOME = Path.home()
 REPO = HOME / "Developer" / "vyductan" / "apps" / "vyductan.dev"
+_DEFAULT_REPO_PATH = REPO
+REPOS_CONFIG = R.REPOS_FILE
 WT_ROOT = HOME / "Developer" / "vyductan-wt"
 VERDICTS = HOME / ".vyductan-team" / "verdicts"
 TEST_VERDICTS = VERDICTS / "test"
 COUNTERSIGNS = HOME / ".vyductan-team" / "countersign"
 STATE = HOME / ".vyductan-team" / "gate"
+PNPM_STORE = HOME / ".vyductan-team" / "review" / "pnpm"
 GH_REPO = "vyductan/vyductan.dev"
 NTFY_TOPIC = HOME / ".atelier" / "openmausbot" / "secrets" / "ntfy-topic"
 NO_HOOKS = ("-c", "core.hooksPath=/dev/null")
@@ -61,6 +69,8 @@ CI_WAIT_LIMIT_S = 20 * 60
 DEPLOY_WAIT_LIMIT_S = 10 * 60
 CI_POLL_INTERVAL_S = 20.0
 RERUN_PROPAGATION_GRACE_S = 45.0
+LOCAL_CHECK_TIMEOUT_S = 10 * 60
+GATE_PATH = "/Users/vyductan/.cargo/bin:/Users/vyductan/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 REQUIRED_CI_CHECKS = ("lint", "format", "typecheck", "test-web", "test-ui")
 TEST_FILE_RE = re.compile(r"(^apps/web/tests/|(^|/)[^/]+\.(test|spec)\.[a-z]+$)", re.IGNORECASE)
@@ -83,7 +93,63 @@ class Busy(Exception):
     pass
 
 
-def forbidden(path: str) -> bool:
+def _default_repo_from_globals() -> R.RepoConfig:
+    return R.RepoConfig(
+        slug=R.DEFAULT_REPO,
+        raw_path=str(REPO),
+        path=REPO,
+        default_branch="main",
+        base_ref="origin/main",
+        has_remote=True,
+        gh_repo=GH_REPO,
+        ship_mode="github-pr-vercel",
+        qa_mode="vyductan-e2e",
+        allow_prefix=ALLOWED_PREFIX,
+        forbidden_regex=FORBIDDEN_IN_ALLOWED,
+        test_file_regex=TEST_FILE_RE,
+        pnpm_dir=".",
+        has_cargo=False,
+        sibling_links=(),
+        required_ci_checks=REQUIRED_CI_CHECKS,
+        check_steps=(),
+        post_merge_note="",
+    )
+
+
+def resolve_repo(verdict: dict, branch: str, *, check_wt: bool = True) -> R.RepoConfig:
+    """Resolve and validate RepoConfig from verdict['repo'] (default vyductan.dev) against wt-<id8>."""
+    slug = str(verdict.get("repo") or R.DEFAULT_REPO)
+    if REPOS_CONFIG == R.REPOS_FILE and slug == R.DEFAULT_REPO and REPO != _DEFAULT_REPO_PATH:
+        repo = _default_repo_from_globals()
+    else:
+        try:
+            repos = R.load_repos(REPOS_CONFIG, home=HOME)
+        except (OSError, ValueError) as exc:
+            raise Refuse(f"lỗi cấu hình repos.json: {exc}") from None
+        if slug not in repos:
+            raise Refuse(f"repo không hợp lệ: {slug}")
+        repo = repos[slug]
+
+    if check_wt and "/" in branch:
+        id8 = branch.split("/", 1)[1]
+        wt = WT_ROOT / f"wt-{id8}"
+        if wt.is_dir() and not wt.is_symlink():
+            if R.detect_repo_for_worktree(wt, {repo.slug: repo}) is None:
+                raise Refuse(f"worktree wt-{id8} không thuộc repo {repo.slug}")
+    return repo
+
+
+def _repo_cwd(repo: R.RepoConfig | None) -> Path:
+    return repo.path if repo is not None else REPO
+
+
+def _base_ref_expr(repo: R.RepoConfig) -> str:
+    return repo.base_ref if repo.has_remote else f"refs/heads/{repo.default_branch}"
+
+
+def forbidden(path: str, repo: R.RepoConfig | None = None) -> bool:
+    if repo is not None:
+        return R.is_forbidden_path(repo, path)
     p = path.lower()
     if ".." in p.split("/") or not p.startswith(ALLOWED_PREFIX):
         return True
@@ -119,18 +185,20 @@ def ping(title: str, message: str) -> None:
         pass
 
 
-def deploy_state(sha: str) -> str:
+def deploy_state(sha: str, *, gh_repo: str | None = None) -> str:
     """Combined GitHub commit status (Vercel posts it): success, failure, error or pending."""
-    done = gh_run("api", f"repos/{GH_REPO}/commits/{sha}/status", "--jq", ".state", timeout=30)
+    target = gh_repo or GH_REPO
+    done = gh_run("api", f"repos/{target}/commits/{sha}/status", "--jq", ".state", timeout=30)
     return done.stdout.strip() if done.returncode == 0 and done.stdout.strip() else "pending"
 
 
-def change(base: str, tip: str) -> dict[str, str | None]:
+def change(base: str, tip: str, repo: R.RepoConfig | None = None) -> dict[str, str | None]:
     """What base..tip leaves behind, exactly: {path: "<mode> <blob>"} (None = deleted)."""
-    paths = [p for p in git("diff", "--name-only", "-z", "--no-renames", base, tip).split("\0") if p]
+    cwd = _repo_cwd(repo)
+    paths = [p for p in git("diff", "--name-only", "-z", "--no-renames", base, tip, cwd=cwd).split("\0") if p]
     out: dict[str, str | None] = dict.fromkeys(paths)
     if paths:
-        for row in git("ls-tree", "-z", tip, "--", *paths).split("\0"):
+        for row in git("ls-tree", "-z", tip, "--", *paths, cwd=cwd).split("\0"):
             if row:
                 meta, path = row.split("\t", 1)
                 mode, _kind, blob = meta.split()
@@ -138,10 +206,11 @@ def change(base: str, tip: str) -> dict[str, str | None]:
     return out
 
 
-def _test_diff_requires_countersign(base: str, tip: str, path: str) -> bool:
+def _test_diff_requires_countersign(base: str, tip: str, path: str, repo: R.RepoConfig | None = None) -> bool:
     """Return True when a modified existing test deletes lines or adds test-loosening constructs."""
+    cwd = _repo_cwd(repo)
     raw = subprocess.run(
-        ["git", *NO_HOOKS, "-C", str(REPO), "diff", "--unified=0", "--no-renames", base, tip, "--", path],
+        ["git", *NO_HOOKS, "-C", str(cwd), "diff", "--unified=0", "--no-renames", base, tip, "--", path],
         capture_output=True,
         text=True,
     )
@@ -156,10 +225,17 @@ def _test_diff_requires_countersign(base: str, tip: str, path: str) -> bool:
     return False
 
 
-def modified_existing_tests(base: str, tip: str) -> list[str]:
+def _matches_test_file(path: str, repo: R.RepoConfig | None = None) -> bool:
+    if repo is not None:
+        return R.is_test_file(repo, path)
+    return bool(TEST_FILE_RE.search(path))
+
+
+def modified_existing_tests(base: str, tip: str, repo: R.RepoConfig | None = None) -> list[str]:
     """Existing test files deleted, losing lines, or adding test-loosening constructs."""
+    cwd = _repo_cwd(repo)
     raw = subprocess.run(
-        ["git", *NO_HOOKS, "-C", str(REPO), "diff", "--name-status", "-z", "--no-renames", base, tip],
+        ["git", *NO_HOOKS, "-C", str(cwd), "diff", "--name-status", "-z", "--no-renames", base, tip],
         capture_output=True,
         text=True,
     )
@@ -171,32 +247,38 @@ def modified_existing_tests(base: str, tip: str) -> list[str]:
     while i + 1 < len(tokens):
         status, path = tokens[i], tokens[i + 1]
         i += 2
-        if status.startswith("A") or not TEST_FILE_RE.search(path):
+        if status.startswith("A") or not _matches_test_file(path, repo):
             continue
-        if status.startswith("D") or not status.startswith("M") or _test_diff_requires_countersign(base, tip, path):
+        if (
+            status.startswith("D")
+            or not status.startswith("M")
+            or _test_diff_requires_countersign(base, tip, path, repo)
+        ):
             out.append(path)
     return out
 
 
-def same_change(main: str, a: str, b: str) -> bool:
+def same_change(main: str, a: str, b: str, repo: R.RepoConfig | None = None) -> bool:
     """b is a rebase of reviewed a onto main that leaves the same bytes and keeps main's work."""
-    base_a = git("merge-base", main, a)
-    approved = change(base_a, a)
-    if set(approved) & set(change(base_a, main)):
+    cwd = _repo_cwd(repo)
+    base_a = git("merge-base", main, a, cwd=cwd)
+    approved = change(base_a, a, repo)
+    if set(approved) & set(change(base_a, main, repo)):
         return False
-    return approved == change(git("merge-base", main, b), b)
+    return approved == change(git("merge-base", main, b, cwd=cwd), b, repo)
 
 
-def rebase_exact(main: str, sha: str) -> str:
+def rebase_exact(main: str, sha: str, repo: R.RepoConfig | None = None) -> str:
     """The reviewed commits replayed on main in a temp worktree, byte for byte, or Refuse."""
-    base = git("merge-base", main, sha)
-    approved = change(base, sha)
-    if touched := sorted(set(approved) & set(change(base, main))):
+    cwd = _repo_cwd(repo)
+    base = git("merge-base", main, sha, cwd=cwd)
+    approved = change(base, sha, repo)
+    if touched := sorted(set(approved) & set(change(base, main, repo))):
         raise Refuse(f"main cũng sửa {', '.join(touched[:3])} — cần Dev rebase và Review lại")
     tmp = Path(tempfile.mkdtemp(prefix="vdt-gate-")).resolve()
     work = tmp / "wt"
     try:
-        git("worktree", "add", "-q", "--detach", str(work), sha)
+        git("worktree", "add", "-q", "--detach", str(work), sha, cwd=cwd)
         done = subprocess.run(
             [
                 "git",
@@ -221,19 +303,20 @@ def rebase_exact(main: str, sha: str) -> str:
             raise Refuse("rebase lên main bị xung đột — cần Dev rebase và Review lại")
         new = git("rev-parse", "HEAD", cwd=work)
     finally:
-        git("worktree", "remove", "--force", str(work), check=False)
+        git("worktree", "remove", "--force", str(work), cwd=cwd, check=False)
         shutil.rmtree(tmp, ignore_errors=True)
-    if change(main, new) != approved:
+    if change(main, new, repo) != approved:
         raise Refuse("rebase không ra đúng các file đã duyệt — cần Review lại")
     return new
 
 
-def _validate_tree_changes(main: str, sha: str) -> list[str]:
-    changed_map = change(git("merge-base", main, sha), sha)
+def _validate_tree_changes(main: str, sha: str, repo: R.RepoConfig | None = None) -> list[str]:
+    cwd = _repo_cwd(repo)
+    changed_map = change(git("merge-base", main, sha, cwd=cwd), sha, repo)
     changed = list(changed_map)
     if not changed:
         raise Refuse("nhánh không đổi file nào")
-    if bad := [p for p in changed if forbidden(p)]:
+    if bad := [p for p in changed if forbidden(p, repo)]:
         raise Refuse(f"chạm chỗ cần người duyệt: {', '.join(bad[:4])}")
     # Only regular files: a symlink (120000) or submodule (160000) can point outside the app.
     if odd := [p for p, v in changed_map.items() if v and v.split()[0] not in ("100644", "100755")]:
@@ -252,17 +335,26 @@ def validate_branch_for_e2e(branch: str, sha: str) -> list[str]:
         raise Refuse(f"chưa có verdict Review hợp lệ cho {branch}") from None
     if verdict.get("verdict") != "pass" or verdict.get("branch") != branch or verdict.get("sha") != sha:
         raise Refuse(f"Review chưa pass đúng {branch} @ {sha[:9]}")
-    if git("cat-file", "-t", sha, check=False) != "commit":
+    repo = resolve_repo(verdict, branch, check_wt=False)
+    if repo.qa_mode != "vyductan-e2e":
+        raise Refuse(f"repo {repo.slug} dùng qa_mode={repo.qa_mode}, không chạy e2e-stack")
+    if git("cat-file", "-t", sha, cwd=repo.path, check=False) != "commit":
         raise Refuse(f"không tìm thấy commit {sha[:9]} trong repo")
-    head = git("rev-parse", "--verify", "-q", f"refs/heads/{branch}^{{commit}}", check=False)
+    head = git("rev-parse", "--verify", "-q", f"refs/heads/{branch}^{{commit}}", cwd=repo.path, check=False)
     if head != sha:
         raise Refuse(f"đầu nhánh là {head[:9] or 'không có'}, không khớp {sha[:9]}")
-    main = git("rev-parse", "origin/main")
-    return _validate_tree_changes(main, sha)
+    main = git("rev-parse", _base_ref_expr(repo), cwd=repo.path)
+    return _validate_tree_changes(main, sha, repo)
 
 
-def read_tester_verdict(filename: str, branch: str, reviewed_sha: str, head_sha: str) -> str:
-    """Require Tester verdict `pass` or `cannot` matching branch & reviewed/head SHA."""
+def read_tester_verdict(
+    filename: str,
+    branch: str,
+    reviewed_sha: str,
+    head_sha: str,
+    repo: R.RepoConfig | None = None,
+) -> str:
+    """Require Tester verdict `pass` or `cannot` matching branch, repo, & reviewed/head SHA."""
     tpath = TEST_VERDICTS / filename
     try:
         tv = json.loads(tpath.read_text())
@@ -270,6 +362,9 @@ def read_tester_verdict(filename: str, branch: str, reviewed_sha: str, head_sha:
         raise Busy("chờ Tester chấm nhánh") from None
     except ValueError:
         raise Refuse("verdict của Tester hỏng JSON") from None
+    tv_repo = tv.get("repo")
+    if repo is not None and tv_repo and str(tv_repo) != repo.slug:
+        raise Refuse(f"verdict Tester thuộc repo {tv_repo}, không phải {repo.slug}")
     if tv.get("branch") != branch or tv.get("sha") not in (reviewed_sha, head_sha):
         raise Busy("chờ Tester chấm đúng commit hiện tại")
     kind = str(tv.get("verdict", ""))
@@ -280,9 +375,16 @@ def read_tester_verdict(filename: str, branch: str, reviewed_sha: str, head_sha:
     return kind
 
 
-def require_countersign_if_needed(filename: str, branch: str, reviewed_sha: str, main: str, sha: str) -> None:
-    base = git("merge-base", main, sha)
-    mod_tests = modified_existing_tests(base, sha)
+def require_countersign_if_needed(
+    filename: str,
+    branch: str,
+    reviewed_sha: str,
+    main: str,
+    sha: str,
+    repo: R.RepoConfig | None = None,
+) -> None:
+    base = git("merge-base", main, sha, cwd=_repo_cwd(repo))
+    mod_tests = modified_existing_tests(base, sha, repo)
     if not mod_tests:
         return
     cpath = COUNTERSIGNS / filename
@@ -290,56 +392,65 @@ def require_countersign_if_needed(filename: str, branch: str, reviewed_sha: str,
         cs = json.loads(cpath.read_text())
     except (OSError, ValueError):
         cs = {}
-    if cs.get("branch") == branch and cs.get("sha") == reviewed_sha and cs.get("countersign") is True:
+    cs_repo = cs.get("repo")
+    repo_ok = repo is None or not cs_repo or str(cs_repo) == repo.slug
+    if repo_ok and cs.get("branch") == branch and cs.get("sha") == reviewed_sha and cs.get("countersign") is True:
         return
     raise Busy(
         f"CHỜ COS KÝ: sửa/xóa test cũ ({', '.join(mod_tests[:4])}) — kiểm lý do của Review rồi chạy vdt-countersign.sh"
     )
 
 
-def checks(verdict: dict, filename: str) -> tuple[str, list[str], str]:
-    """Return (push_sha, changed paths, test_verdict) or raise Busy/Refuse."""
+def checks(
+    verdict: dict,
+    filename: str,
+    repo: R.RepoConfig | None = None,
+) -> tuple[str, list[str], str, str]:
+    """Return (push_sha, changed paths, test_verdict, main_sha) or raise Busy/Refuse."""
     branch, reviewed_sha = str(verdict.get("branch", "")), str(verdict.get("sha", ""))
     if not BRANCH.match(branch) or not SHA.match(reviewed_sha):
         raise Refuse("phán quyết thiếu nhánh agent/<8 hex> hoặc sha 40 ký tự")
-    main = git("rev-parse", "origin/main")
-    head = git("rev-parse", "--verify", "-q", f"refs/heads/{branch}^{{commit}}", check=False)
+    target = repo or _default_repo_from_globals()
+    cwd = target.path
+    main = git("rev-parse", _base_ref_expr(target), cwd=cwd)
+    head = git("rev-parse", "--verify", "-q", f"refs/heads/{branch}^{{commit}}", cwd=cwd, check=False)
     sha = reviewed_sha
     if head != reviewed_sha:
-        if not (head and git("cat-file", "-t", reviewed_sha, check=False) == "commit" and same_change(main, reviewed_sha, head)):
+        if not (head and git("cat-file", "-t", reviewed_sha, cwd=cwd, check=False) == "commit" and same_change(main, reviewed_sha, head, target)):
             raise Refuse(f"đầu nhánh là {head[:9] or 'không có'}, Review duyệt {reviewed_sha[:9]}")
         sha = head
-    test_verdict = read_tester_verdict(filename, branch, reviewed_sha, sha)
-    changed = _validate_tree_changes(main, sha)
-    require_countersign_if_needed(filename, branch, reviewed_sha, main, sha)
-    if subprocess.run(["git", "-C", str(REPO), "merge-base", "--is-ancestor", main, sha]).returncode != 0:
-        new = rebase_exact(main, sha)
-        log(f"  rebase {sha[:9]} lên origin/main {main[:9]} -> {new[:9]} (đúng từng byte)")
+    test_verdict = read_tester_verdict(filename, branch, reviewed_sha, sha, target)
+    changed = _validate_tree_changes(main, sha, target)
+    require_countersign_if_needed(filename, branch, reviewed_sha, main, sha, target)
+    if subprocess.run(["git", "-C", str(cwd), "merge-base", "--is-ancestor", main, sha]).returncode != 0:
+        new = rebase_exact(main, sha, target)
+        log(f"  rebase {sha[:9]} lên {target.base_ref} {main[:9]} -> {new[:9]} (đúng từng byte)")
         sha = new
-    return sha, changed, test_verdict
+    return sha, changed, test_verdict, main
 
 
-def ls_remote_head(branch: str) -> str | None:
-    out = git("ls-remote", "origin", f"refs/heads/{branch}", check=False)
+def ls_remote_head(branch: str, *, cwd: Path | None = None) -> str | None:
+    out = git("ls-remote", "origin", f"refs/heads/{branch}", cwd=cwd, check=False)
     if not out:
         return None
     sha = out.split()[0]
     return sha if SHA.match(sha) else None
 
 
-def push_branch(branch: str, push_sha: str, expected_remote_sha: str | None) -> None:
+def push_branch(branch: str, push_sha: str, expected_remote_sha: str | None, *, cwd: Path | None = None) -> None:
     args = ["push", "-q"]
     if expected_remote_sha:
         args.append(f"--force-with-lease=refs/heads/{branch}:{expected_remote_sha}")
     args.extend(["origin", f"{push_sha}:refs/heads/{branch}"])
-    done = subprocess.run(["git", *NO_HOOKS, "-C", str(REPO), *args], capture_output=True, text=True)
+    done = subprocess.run(["git", *NO_HOOKS, "-C", str(cwd or REPO), *args], capture_output=True, text=True)
     if done.returncode != 0:
         raise Refuse(f"git push nhánh {branch} hỏng: {done.stderr.strip()[:160]}")
 
 
-def find_open_pr(branch: str) -> dict | None:
+def find_open_pr(branch: str, *, gh_repo: str | None = None) -> dict | None:
+    target = gh_repo or GH_REPO
     done = gh_run(
-        "pr", "list", "--repo", GH_REPO, "--head", branch, "--base", "main", "--state", "open",
+        "pr", "list", "--repo", target, "--head", branch, "--base", "main", "--state", "open",
         "--json", "number,url,headRefOid",
     )
     if done.returncode != 0:
@@ -348,14 +459,15 @@ def find_open_pr(branch: str) -> dict | None:
     return items[0] if items else None
 
 
-def create_pr(branch: str, title: str, body: str) -> dict:
+def create_pr(branch: str, title: str, body: str, *, gh_repo: str | None = None) -> dict:
+    target = gh_repo or GH_REPO
     done = gh_run(
-        "pr", "create", "--repo", GH_REPO, "--base", "main", "--head", branch,
+        "pr", "create", "--repo", target, "--base", "main", "--head", branch,
         "--title", title, "--body", body,
     )
     if done.returncode != 0:
         raise Refuse(f"gh pr create hỏng: {done.stderr.strip()[:200]}")
-    pr = find_open_pr(branch)
+    pr = find_open_pr(branch) if target == GH_REPO else find_open_pr(branch, gh_repo=target)
     if pr:
         return pr
     url = done.stdout.strip().splitlines()[-1]
@@ -365,8 +477,9 @@ def create_pr(branch: str, title: str, body: str) -> dict:
     return {"number": int(m.group(1)), "url": url}
 
 
-def get_ci_checks(sha: str) -> list[dict]:
-    done = gh_run("api", f"repos/{GH_REPO}/commits/{sha}/check-runs", "--paginate", timeout=30)
+def get_ci_checks(sha: str, *, gh_repo: str | None = None) -> list[dict]:
+    target = gh_repo or GH_REPO
+    done = gh_run("api", f"repos/{target}/commits/{sha}/check-runs", "--paginate", timeout=30)
     if done.returncode != 0:
         raise RuntimeError(f"gh check-runs: {done.stderr.strip()[:200]}")
     runs: list[dict] = []
@@ -383,15 +496,17 @@ def get_ci_checks(sha: str) -> list[dict]:
     return runs
 
 
-def rerun_failed_workflow(run_id: int) -> None:
-    done = gh_run("run", "rerun", str(run_id), "--repo", GH_REPO, "--failed", timeout=30)
+def rerun_failed_workflow(run_id: int, *, gh_repo: str | None = None) -> None:
+    target = gh_repo or GH_REPO
+    done = gh_run("run", "rerun", str(run_id), "--repo", target, "--failed", timeout=30)
     if done.returncode != 0:
         raise RuntimeError(f"gh run rerun {run_id}: {done.stderr.strip()[:200]}")
 
 
-def get_pr_view(pr_num: int) -> dict:
+def get_pr_view(pr_num: int, *, gh_repo: str | None = None) -> dict:
+    target = gh_repo or GH_REPO
     done = gh_run(
-        "pr", "view", str(pr_num), "--repo", GH_REPO,
+        "pr", "view", str(pr_num), "--repo", target,
         "--json", "number,url,state,headRefOid,mergeable,baseRefName,mergeCommit",
     )
     if done.returncode != 0:
@@ -399,20 +514,21 @@ def get_pr_view(pr_num: int) -> dict:
     return json.loads(done.stdout)
 
 
-def merge_pr(pr_num: int, head_sha: str) -> None:
+def merge_pr(pr_num: int, head_sha: str, *, gh_repo: str | None = None) -> None:
+    target = gh_repo or GH_REPO
     done = gh_run(
-        "pr", "merge", str(pr_num), "--repo", GH_REPO, "--squash", "--delete-branch",
+        "pr", "merge", str(pr_num), "--repo", target, "--squash", "--delete-branch",
         "--match-head-commit", head_sha,
     )
     if done.returncode != 0:
         raise Refuse(f"gh pr merge #{pr_num} hỏng: {done.stderr.strip()[:200]}")
 
 
-def _latest_required_checks(raw_runs: list[dict]) -> dict[str, dict]:
+def _latest_required_checks(raw_runs: list[dict], required: tuple[str, ...] = REQUIRED_CI_CHECKS) -> dict[str, dict]:
     latest: dict[str, dict] = {}
     for item in raw_runs:
         name = item.get("name")
-        if name not in REQUIRED_CI_CHECKS:
+        if name not in required:
             continue
         app = item.get("app")
         if isinstance(app, dict) and app.get("slug") not in (None, "github-actions"):
@@ -445,16 +561,24 @@ def wait_for_ci(
     prs: dict,
     ci_timeout: float,
     poll_interval: float,
+    *,
+    gh_repo: str | None = None,
+    required_checks: tuple[str, ...] | None = None,
 ) -> str | None:
-    """Wait until all 5 REQUIRED_CI_CHECKS pass. Return None on green, else failure reason."""
+    """Wait until all required GitHub Actions checks pass. Return None on green, else failure reason."""
+    required = required_checks if required_checks is not None else REQUIRED_CI_CHECKS
+    if not required:
+        return None
+    is_default = (gh_repo or GH_REPO) == GH_REPO
     deadline = time.monotonic() + ci_timeout
     retried_runs: dict = prs.setdefault(branch, {}).setdefault("retried_runs", {})
     while True:
-        latest = _latest_required_checks(get_ci_checks(push_sha))
-        missing = [c for c in REQUIRED_CI_CHECKS if c not in latest]
+        raw_checks = get_ci_checks(push_sha) if is_default else get_ci_checks(push_sha, gh_repo=gh_repo)
+        latest = _latest_required_checks(raw_checks, required)
+        missing = [c for c in required if c not in latest]
         pending: list[str] = []
         failed: dict[str, dict] = {}
-        for name in REQUIRED_CI_CHECKS:
+        for name in required:
             item = latest.get(name)
             if not item:
                 continue
@@ -486,7 +610,10 @@ def wait_for_ci(
             for run_id, items in by_run.items():
                 if run_id is not None and str(run_id) not in retried_runs:
                     try:
-                        rerun_failed_workflow(run_id)
+                        if is_default:
+                            rerun_failed_workflow(run_id)
+                        else:
+                            rerun_failed_workflow(run_id, gh_repo=gh_repo)
                         retried_runs[str(run_id)] = {
                             "at": time.time(),
                             "snapshots": {n: _snapshot_key(it) for n, it in items.items()},
@@ -550,8 +677,16 @@ def _write_json(path: Path, data) -> None:
     tmp.replace(path)
 
 
-def _pr_title_and_body(branch: str, push_sha: str, verdict: dict, test_verdict: str, changed: list[str]) -> tuple[str, str]:
-    subject = git("log", "-1", "--format=%s", push_sha, check=False) or f"feat: {branch}"
+def _pr_title_and_body(
+    branch: str,
+    push_sha: str,
+    verdict: dict,
+    test_verdict: str,
+    changed: list[str],
+    repo: R.RepoConfig | None = None,
+) -> tuple[str, str]:
+    cwd = _repo_cwd(repo)
+    subject = git("log", "-1", "--format=%s", push_sha, cwd=cwd, check=False) or f"feat: {branch}"
     task_id = str(verdict.get("task") or "")
     if UUID_RE.match(task_id):
         task_line = f"https://www.vyductan.dev/projects/vyductan?task={task_id}"
@@ -562,8 +697,10 @@ def _pr_title_and_body(branch: str, push_sha: str, verdict: dict, test_verdict: 
     files_md = "\n".join(f"- `{p}`" for p in changed[:20])
     if len(changed) > 20:
         files_md += f"\n- ... (+{len(changed) - 20} files)"
+    repo_line = f"Repo: `{repo.slug}`\n" if repo is not None and repo.slug != R.DEFAULT_REPO else ""
     body = (
         f"Task: {task_line}\n"
+        f"{repo_line}"
         f"Branch: `{branch}` (`{push_sha}`)\n"
         f"Review: `pass` (`{verdict.get('sha', '')[:9]}`) · Tester pre-merge: `{test_verdict}`\n\n"
         f"### Changed files ({len(changed)})\n{files_md}\n"
@@ -571,8 +708,9 @@ def _pr_title_and_body(branch: str, push_sha: str, verdict: dict, test_verdict: 
     return subject[:120], body
 
 
-def cleanup_deployed_worktree(branch: str) -> None:
+def cleanup_deployed_worktree(branch: str, repo: R.RepoConfig | None = None) -> None:
     """Archive `.audit/agent__<id8>.tsv` and remove per-task worktree + local branch after merge."""
+    cwd = _repo_cwd(repo)
     id8 = branch.split("/", 1)[1]
     wt = WT_ROOT / f"wt-{id8}"
     if wt.is_dir() and not wt.is_symlink():
@@ -581,8 +719,144 @@ def cleanup_deployed_worktree(branch: str) -> None:
             audit_dir = STATE / "audit"
             audit_dir.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(audit_src, audit_dir / audit_src.name)
-        git("worktree", "remove", "--force", str(wt), check=False)
-    git("branch", "-D", branch, check=False)
+        git("worktree", "remove", "--force", str(wt), cwd=cwd, check=False)
+    git("branch", "-D", branch, cwd=cwd, check=False)
+
+
+def _format_cmd_failure(cmd: list[str], done: subprocess.CompletedProcess) -> str:
+    lines = ((done.stderr or "") + "\n" + (done.stdout or "")).strip().splitlines()
+    tail = " | ".join(line.strip() for line in lines[-6:] if line.strip())
+    summary = f"{' '.join(cmd)} exit {done.returncode}"
+    return f"{summary}: {tail[:240]}" if tail else summary
+
+
+def run_local_checks(repo: R.RepoConfig, push_sha: str) -> str | None:
+    """Run repo.check_steps in a clean detached worktree at push_sha. Return None on pass else error."""
+    tmp = Path(tempfile.mkdtemp(prefix="vdt-local-check-")).resolve()
+    work = tmp / "wt"
+    store_dir = PNPM_STORE / "store"
+    for folder in (store_dir, PNPM_STORE / "cache", PNPM_STORE / "state", PNPM_STORE / "data"):
+        folder.mkdir(parents=True, exist_ok=True)
+    env = {
+        **os.environ,
+        "CI": "1",
+        "PATH": f"{GATE_PATH}:{os.environ.get('PATH', '')}".strip(":"),
+        "pnpm_config_store_dir": str(store_dir),
+        "XDG_CACHE_HOME": str(PNPM_STORE / "cache"),
+        "XDG_STATE_HOME": str(PNPM_STORE / "state"),
+        "XDG_DATA_HOME": str(PNPM_STORE / "data"),
+    }
+    if repo.has_cargo:
+        cargo_target = STATE / "cargo-target" / repo.slug
+        cargo_target.mkdir(parents=True, exist_ok=True)
+        env["CARGO_TARGET_DIR"] = str(cargo_target)
+    try:
+        git("worktree", "add", "-q", "--detach", str(work), push_sha, cwd=repo.path)
+        for sib in repo.sibling_links:
+            sib_src = repo.path.parent / sib
+            if not sib_src.is_dir():
+                return f"missing sibling repo {sib_src}"
+            (tmp / sib).symlink_to(sib_src)
+
+        if repo.pnpm_dir:
+            pnpm_cwd = work if repo.pnpm_dir == "." else (work / repo.pnpm_dir)
+            install_cmd = ["pnpm", "install", "--frozen-lockfile", "--prefer-offline", "--store-dir", str(store_dir)]
+            done = subprocess.run(
+                install_cmd,
+                cwd=str(pnpm_cwd),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=300,
+            )
+            if done.returncode != 0:
+                return _format_cmd_failure(install_cmd, done)
+
+        for step in repo.check_steps:
+            cmd = list(step)
+            if cmd[0].startswith("./"):
+                cmd[0] = str((work / cmd[0]).resolve())
+            done = subprocess.run(
+                cmd,
+                cwd=str(work),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=LOCAL_CHECK_TIMEOUT_S,
+            )
+            if done.returncode != 0:
+                return _format_cmd_failure(list(step), done)
+    except subprocess.TimeoutExpired as exc:
+        return f"check timed out: {exc.cmd}"
+    finally:
+        git("worktree", "remove", "--force", str(work), cwd=repo.path, check=False)
+        shutil.rmtree(tmp, ignore_errors=True)
+    return None
+
+
+def _process_local_merge(
+    path: Path,
+    verdict: dict,
+    branch: str,
+    push_sha: str,
+    main_sha: str,
+    changed: list[str],
+    test_verdict: str,
+    repo: R.RepoConfig,
+    check_only: bool,
+) -> None:
+    if check_only:
+        log(
+            f"{branch} ({repo.slug}): sẽ chạy check + local-merge {push_sha[:9]} "
+            f"-> {repo.default_branch} ({len(changed)} file, test={test_verdict})"
+        )
+        return
+
+    cur_br = git("branch", "--show-current", cwd=repo.path)
+    if cur_br != repo.default_branch:
+        raise Busy(f"{repo.slug} đang ở nhánh '{cur_br}', không phải '{repo.default_branch}'")
+    if git("status", "--porcelain", cwd=repo.path):
+        raise Busy(f"{repo.slug} working tree đang bẩn — chờ sạch rồi gọi lại vdt-gate.sh")
+
+    log(f"{branch} ({repo.slug}): đang chạy check cục bộ @ {push_sha[:9]} ({len(changed)} file, test={test_verdict})")
+    check_err = run_local_checks(repo, push_sha)
+    if check_err:
+        log(f"{branch} ({repo.slug}): CI THẤT BẠI: {check_err}")
+        settle_file(
+            path,
+            verdict,
+            "ci_failed",
+            check_err,
+            extra={"repo": repo.slug, "sha_checked": push_sha, "test_verdict": test_verdict},
+        )
+        ping(f"{repo.slug} gate: check lỗi", f"{branch}: {check_err}")
+        return
+
+    if git("branch", "--show-current", cwd=repo.path) != repo.default_branch:
+        raise Busy(f"{repo.slug} đã đổi nhánh trong lúc chạy check — gọi lại vdt-gate.sh")
+    if git("status", "--porcelain", cwd=repo.path):
+        raise Busy(f"{repo.slug} working tree vừa bẩn trong lúc chạy check — gọi lại vdt-gate.sh")
+    if git("rev-parse", f"refs/heads/{repo.default_branch}", cwd=repo.path) != main_sha:
+        raise Busy(f"{repo.slug} {repo.default_branch} vừa thay đổi trong lúc chạy check — gọi lại vdt-gate.sh")
+
+    git("merge", "--ff-only", push_sha, cwd=repo.path)
+    merged_sha = git("rev-parse", "HEAD", cwd=repo.path)
+    if merged_sha != push_sha:
+        raise Refuse(f"xác nhận local merge {repo.slug} thất bại (HEAD={merged_sha[:9]} != {push_sha[:9]})")
+
+    settle_file(
+        path,
+        verdict,
+        "deployed",
+        f"local merge -> {repo.default_branch} = {merged_sha}",
+        extra={"repo": repo.slug, "merge_sha": merged_sha, "test_verdict": test_verdict},
+    )
+    _cleanup_sidecars(path.name)
+    cleanup_deployed_worktree(branch, repo=repo)
+    log(f"{branch} ({repo.slug}): LOCAL MERGED ({merged_sha[:9]}, {len(changed)} file, test={test_verdict})")
+    if repo.post_merge_note:
+        log(f"{branch} ({repo.slug}): NHẮC NGƯỜI DÙNG: {repo.post_merge_note}")
+    ping(f"{repo.slug}: local merged", f"{branch} ({merged_sha[:9]}) đã merge vào {repo.default_branch}")
 
 
 def _watch_one_deploy(sha: str, branch: str, pr_num: int, pr_url: str, test_verdict: str, deploy_timeout: float, poll_interval: float) -> None:
@@ -618,6 +892,8 @@ def process(
     ci_timeout: float | None = None,
     deploy_timeout: float | None = None,
     poll_interval: float | None = None,
+    *,
+    fetched_repos: set[str] | None = None,
 ) -> None:
     if ci_timeout is None:
         ci_timeout = CI_WAIT_LIMIT_S
@@ -636,57 +912,108 @@ def process(
     branch = str(verdict.get("branch", "?"))
     prs = _json(prs_file(), {})
     try:
-        push_sha, changed, test_verdict = checks(verdict, path.name)
-        if check_only:
-            log(f"{branch}: sẽ đẩy {push_sha[:9]} -> mở PR + chờ CI + squash-merge ({len(changed)} file, test={test_verdict})")
+        repo = resolve_repo(verdict, branch, check_wt=True)
+        if repo.has_remote and not check_only and (fetched_repos is None or repo.slug not in fetched_repos):
+            try:
+                git("fetch", "-q", "origin", repo.default_branch, cwd=repo.path)
+            except RuntimeError as exc:
+                raise Busy(f"git fetch {repo.slug} lỗi tạm thời: {exc}") from None
+            if fetched_repos is not None:
+                fetched_repos.add(repo.slug)
+
+        push_sha, changed, test_verdict, main_sha = checks(verdict, path.name, repo)
+
+        if repo.ship_mode == "local-merge":
+            _process_local_merge(
+                path,
+                verdict,
+                branch,
+                push_sha,
+                main_sha,
+                changed,
+                test_verdict,
+                repo,
+                check_only,
+            )
             return
 
+        if check_only:
+            label = "" if repo.slug == R.DEFAULT_REPO else f" ({repo.slug})"
+            log(f"{branch}{label}: sẽ đẩy {push_sha[:9]} -> mở PR + chờ CI + squash-merge ({len(changed)} file, test={test_verdict})")
+            return
+
+        is_default_gh = (repo.gh_repo or GH_REPO) == GH_REPO
         saved = prs.get(branch) or {}
-        remote_sha = ls_remote_head(branch)
+        remote_sha = ls_remote_head(branch, cwd=repo.path)
         if remote_sha is not None and remote_sha != push_sha:
             if saved.get("sha") != remote_sha:
                 raise Refuse(f"nhánh remote origin/{branch} đang ở {remote_sha[:9]}, không phải SHA gate đã đẩy")
-            push_branch(branch, push_sha, expected_remote_sha=remote_sha)
+            push_branch(branch, push_sha, expected_remote_sha=remote_sha, cwd=repo.path)
         elif remote_sha != push_sha:
-            push_branch(branch, push_sha, expected_remote_sha=None)
+            push_branch(branch, push_sha, expected_remote_sha=None, cwd=repo.path)
 
-        pr = find_open_pr(branch)
+        pr = find_open_pr(branch) if is_default_gh else find_open_pr(branch, gh_repo=repo.gh_repo)
         if pr is None:
-            title, body = _pr_title_and_body(branch, push_sha, verdict, test_verdict, changed)
-            pr = create_pr(branch, title, body)
+            title, body = _pr_title_and_body(branch, push_sha, verdict, test_verdict, changed, repo)
+            pr = create_pr(branch, title, body) if is_default_gh else create_pr(branch, title, body, gh_repo=repo.gh_repo)
         pr_num = int(pr["number"])
         pr_url = str(pr["url"])
         if saved.get("sha") != push_sha:
-            prs[branch] = {"pr": pr_num, "url": pr_url, "sha": push_sha, "task": verdict.get("task"), "retried_runs": {}}
+            prs[branch] = {
+                "pr": pr_num,
+                "url": pr_url,
+                "sha": push_sha,
+                "task": verdict.get("task"),
+                "repo": repo.slug,
+                "retried_runs": {},
+            }
         else:
             prs[branch]["pr"] = pr_num
             prs[branch]["url"] = pr_url
         _write_json(prs_file(), prs)
-        log(f"{branch}: PR #{pr_num} ({push_sha[:9]}, {len(changed)} file, test={test_verdict}) — chờ CI {pr_url}")
+        repo_tag = "" if repo.slug == R.DEFAULT_REPO else f" ({repo.slug})"
+        log(f"{branch}{repo_tag}: PR #{pr_num} ({push_sha[:9]}, {len(changed)} file, test={test_verdict}) — chờ CI {pr_url}")
 
-        ci_fail = wait_for_ci(branch, pr_num, pr_url, push_sha, prs, ci_timeout, poll_interval)
+        if is_default_gh:
+            ci_fail = wait_for_ci(branch, pr_num, pr_url, push_sha, prs, ci_timeout, poll_interval)
+        else:
+            ci_fail = wait_for_ci(
+                branch,
+                pr_num,
+                pr_url,
+                push_sha,
+                prs,
+                ci_timeout,
+                poll_interval,
+                gh_repo=repo.gh_repo,
+                required_checks=repo.required_ci_checks,
+            )
         if ci_fail:
-            log(f"{branch}: CI THẤT BẠI: {ci_fail}")
+            log(f"{branch}{repo_tag}: CI THẤT BẠI: {ci_fail}")
             settle_file(
                 path,
                 verdict,
                 "ci_failed",
                 ci_fail,
-                extra={"pr": pr_num, "pr_url": pr_url, "sha_pushed": push_sha, "test_verdict": test_verdict},
+                extra={"pr": pr_num, "pr_url": pr_url, "sha_pushed": push_sha, "test_verdict": test_verdict, "repo": repo.slug},
             )
             prs.pop(branch, None)
             _write_json(prs_file(), prs)
-            ping("vyductan gate: CI lỗi", f"{branch}: {ci_fail}")
+            ping(f"{repo.slug} gate: CI lỗi", f"{branch}: {ci_fail}")
             return
 
-        view = get_pr_view(pr_num)
+        view = get_pr_view(pr_num) if is_default_gh else get_pr_view(pr_num, gh_repo=repo.gh_repo)
         if view.get("state") != "OPEN" or view.get("headRefOid") != push_sha:
             raise Refuse(f"PR #{pr_num} thay đổi (state={view.get('state')}, head={str(view.get('headRefOid', ''))[:9]})")
         if view.get("mergeable") == "CONFLICTING":
             raise Refuse(f"PR #{pr_num} bị conflict với main — cần Dev rebase và Review lại")
 
-        merge_pr(pr_num, push_sha)
-        merged = get_pr_view(pr_num)
+        if is_default_gh:
+            merge_pr(pr_num, push_sha)
+            merged = get_pr_view(pr_num)
+        else:
+            merge_pr(pr_num, push_sha, gh_repo=repo.gh_repo)
+            merged = get_pr_view(pr_num, gh_repo=repo.gh_repo)
         merge_sha = str((merged.get("mergeCommit") or {}).get("oid", ""))
         if merged.get("state") != "MERGED" or merged.get("baseRefName") != "main" or not SHA.match(merge_sha):
             raise Refuse(f"xác nhận merge PR #{pr_num} thất bại (state={merged.get('state')}, base={merged.get('baseRefName')})")
@@ -696,10 +1023,10 @@ def process(
             verdict,
             "deployed",
             f"PR #{pr_num} merged -> main = {merge_sha}",
-            extra={"pr": pr_num, "pr_url": pr_url, "merge_sha": merge_sha, "test_verdict": test_verdict},
+            extra={"pr": pr_num, "pr_url": pr_url, "merge_sha": merge_sha, "test_verdict": test_verdict, "repo": repo.slug},
         )
         _cleanup_sidecars(path.name)
-        cleanup_deployed_worktree(branch)
+        cleanup_deployed_worktree(branch, repo=repo)
         prs.pop(branch, None)
         _write_json(prs_file(), prs)
     except Busy as why:
@@ -716,7 +1043,13 @@ def process(
             ping("vyductan gate: không đẩy", f"{branch}: {why}")
         return
 
-    _watch_one_deploy(merge_sha, branch, pr_num, pr_url, test_verdict, deploy_timeout, poll_interval)
+    if repo.ship_mode == "github-pr-vercel":
+        _watch_one_deploy(merge_sha, branch, pr_num, pr_url, test_verdict, deploy_timeout, poll_interval)
+    else:
+        log(f"{branch} ({repo.slug}): MERGED: PR #{pr_num} ({merge_sha[:9]}) test={test_verdict} {pr_url}")
+        if repo.post_merge_note:
+            log(f"{branch} ({repo.slug}): NHẮC NGƯỜI DÙNG: {repo.post_merge_note}")
+        ping(f"{repo.slug}: PR merged", f"PR #{pr_num} {branch} ({merge_sha[:9]}) đã merge")
 
 
 def watch_deploys() -> None:
@@ -742,7 +1075,7 @@ def watch_deploys() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description="vyductan.dev PR + CI + Vercel merge-and-deploy gate")
+    p = argparse.ArgumentParser(description="vyductan multi-repo merge-and-deploy gate")
     p.add_argument("--check", action="store_true", help="say what would be run, push nothing")
     p.add_argument("--validate-e2e", nargs=2, metavar=("BRANCH", "SHA"), help="validate branch/sha for e2e-stack")
     args = p.parse_args(argv)
@@ -761,9 +1094,9 @@ def main(argv: list[str] | None = None) -> int:
         except BlockingIOError:
             log("gate đang chạy ở lượt khác — chờ")
             return 0
-        git("fetch", "-q", "origin", "main")
+        fetched_repos: set[str] = set()
         for path in sorted(VERDICTS.glob("*.json")) if VERDICTS.is_dir() else []:
-            process(path, args.check)
+            process(path, args.check, fetched_repos=fetched_repos)
         if not args.check:
             watch_deploys()
     return 0

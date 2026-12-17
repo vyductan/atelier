@@ -25,11 +25,31 @@
   "permissions": {
     "additionalDirectories": [
       "~/Developer/vyductan-tester",
-      "~/Developer/vyductan/apps/vyductan.dev/.git"
+      "~/Developer/vyductan/apps/vyductan.dev/.git",
+      "~/Developer/vyductan-wt",
+      "~/Developer/vyductan/apps/design-canvas/.git",
+      "~/Developer/vyductan/apps/vn-portfolio/.git",
+      "~/Developer/vyductan/apps/vyductan-react/.git",
+      "~/Developer/vyductan/apps/antigravity-in-chrome/.git",
+      "~/Developer/vyductan/apps/test-lab/.git",
+      "~/Developer/vyductan/apps/vscode-excalidraw/.git",
+      "~/Developer/vyductan/apps/vscode-md/.git",
+      "~/Developer/vyductan/apps/vyductan-react",
+      "~/Developer/vyductan/apps/vyductan.dev"
     ],
     "allow": [
       "Read(~/Developer/vyductan-tester/**)",
-      "Read(~/Developer/vyductan/apps/vyductan.dev/.git/**)"
+      "Read(~/Developer/vyductan/apps/vyductan.dev/.git/**)",
+      "Read(~/Developer/vyductan-wt/**)",
+      "Read(~/Developer/vyductan/apps/design-canvas/.git/**)",
+      "Read(~/Developer/vyductan/apps/vn-portfolio/.git/**)",
+      "Read(~/Developer/vyductan/apps/vyductan-react/.git/**)",
+      "Read(~/Developer/vyductan/apps/antigravity-in-chrome/.git/**)",
+      "Read(~/Developer/vyductan/apps/test-lab/.git/**)",
+      "Read(~/Developer/vyductan/apps/vscode-excalidraw/.git/**)",
+      "Read(~/Developer/vyductan/apps/vscode-md/.git/**)",
+      "Read(~/Developer/vyductan/apps/vyductan-react/**)",
+      "Read(~/Developer/vyductan/apps/vyductan.dev/**)"
     ],
     "deny": [
       "Edit",
@@ -138,7 +158,13 @@
         "~/.claude",
         "~/.config",
         "~/Developer",
-        "~/Developer/vyductan-tester/.env.local-db"
+        "~/Developer/vyductan-tester/.env.local-db",
+        "~/Developer/vyductan-wt/*/.env",
+        "~/Developer/vyductan-wt/*/.env.*",
+        "~/Developer/vyductan/apps/vyductan-react/.env",
+        "~/Developer/vyductan/apps/vyductan-react/.env.*",
+        "~/Developer/vyductan/apps/vyductan.dev/.env",
+        "~/Developer/vyductan/apps/vyductan.dev/.env.*"
       ],
       "allowRead": [
         "~/.config/git",
@@ -146,7 +172,17 @@
         "~/Developer/vyductan/apps/vyductan.dev/.git",
         "~/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/e2e-stack.sh",
         "~/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/tester-verdict.sh",
-        "~/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-qa-browser.sh"
+        "~/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-qa-browser.sh",
+        "~/Developer/vyductan-wt",
+        "~/Developer/vyductan/apps/design-canvas/.git",
+        "~/Developer/vyductan/apps/vn-portfolio/.git",
+        "~/Developer/vyductan/apps/vyductan-react/.git",
+        "~/Developer/vyductan/apps/antigravity-in-chrome/.git",
+        "~/Developer/vyductan/apps/test-lab/.git",
+        "~/Developer/vyductan/apps/vscode-excalidraw/.git",
+        "~/Developer/vyductan/apps/vscode-md/.git",
+        "~/Developer/vyductan/apps/vyductan-react",
+        "~/Developer/vyductan/apps/vyductan.dev"
       ],
       "denyWrite": [
         "~/.vyductan-team/tester/.claude",
@@ -154,7 +190,16 @@
         "~/.vyductan-team/verdicts",
         "~/.vyductan-team/countersign",
         "~/Developer/vyductan-tester/apps/e2e/scenarios/_botfix",
-        "~/.vyductan-team/e2e-stack"
+        "~/.vyductan-team/e2e-stack",
+        "~/Developer/vyductan-wt",
+        "~/Developer/vyductan/apps/vyductan.dev",
+        "~/Developer/vyductan/apps/design-canvas",
+        "~/Developer/vyductan/apps/vn-portfolio",
+        "~/Developer/vyductan/apps/vyductan-react",
+        "~/Developer/vyductan/apps/antigravity-in-chrome",
+        "~/Developer/vyductan/apps/test-lab",
+        "~/Developer/vyductan/apps/vscode-excalidraw",
+        "~/Developer/vyductan/apps/vscode-md"
       ]
     },
     "network": {
