@@ -106,7 +106,8 @@ def format_cos_chat(chats: list[dict[str, Any]]) -> str:
         return "Latest CoS chat: none"
     c = chats[0]
     snippet = truncate(c.get("lastSaid") or c.get("lastAsked"))
-    return f"Latest CoS chat: {c.get('id', '')[:8]} ({c.get('title', '-')}) @ {fmt_ts(c.get('lastActivityAt'))}: {snippet}"
+    chat_id = c.get("id") or "-"
+    return f"Latest CoS chat: {chat_id} ({c.get('title', '-')}) @ {fmt_ts(c.get('lastActivityAt'))}: {snippet}"
 
 
 def format_bots(bots_dir: Path = BOTS_DIR) -> str:
@@ -143,6 +144,15 @@ def format_night_flags(night_dir: Path = NIGHT_DIR, now: dt.datetime | None = No
     return f"Night flags ({night}): vyductan={v_str}({v_reason}) bl3q={b_str}({b_reason})"
 
 
+def _display_path(path: Path) -> str:
+    home = Path.home()
+    try:
+        rel = path.relative_to(home)
+    except ValueError:
+        return str(path)
+    return "~" if str(rel) == "." else f"~/{rel}"
+
+
 def format_queues(state_dir: Path = TEAM_STATE) -> list[str]:
     def list_names(sub: Path, limit: int | None = None) -> list[str]:
         if not sub.is_dir():
@@ -156,7 +166,7 @@ def format_queues(state_dir: Path = TEAM_STATE) -> list[str]:
     countersign = list_names(state_dir / "countersign")
     done = list_names(state_dir / "gate" / "done", limit=3)
     return [
-        f"Queues: verdicts={verdicts or ['-']} test={tests or ['-']} countersign={countersign or ['-']}",
+        f"Queues ({_display_path(state_dir)}): verdicts={verdicts or ['-']} test={tests or ['-']} countersign={countersign or ['-']}",
         f"Recent done (3): {done or ['-']}",
     ]
 

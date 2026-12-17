@@ -472,9 +472,12 @@ def test_multi_repo_settings_and_souls_cover_all_8_repos() -> None:
     assert "~/Developer/vyductan-wt/*/.env" in tester_cfg["sandbox"]["filesystem"]["denyRead"]
 
     retro_cfg = install_orca.build_settings("retro", [])
+    retro_allow = retro_cfg["sandbox"]["filesystem"]["allowRead"]
     for r in repos.values():
-        assert r.raw_path in retro_cfg["sandbox"]["filesystem"]["allowRead"]
+        assert r.raw_path in retro_allow
         assert f"{r.raw_path}/.env" in retro_cfg["sandbox"]["filesystem"]["denyRead"]
+    assert "~/.claude/projects/-Users-vyductan-Developer-vyductan-apps-design-canvas" in retro_allow
+    assert "~/.claude/projects/-Users-vyductan-Developer-vyductan-apps-vn-portfolio" in retro_allow
 
     assert "team/repos.json" in install_orca.adapt_soul("cos")
     assert "fresh-worktree.sh <repo> <id8>" in install_orca.adapt_soul("dev")

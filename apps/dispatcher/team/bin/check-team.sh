@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+[ -n "${BASH_VERSION:-}" ] || exec /usr/bin/env bash "$0" "$@"
 set -euo pipefail
 
 # Runs Python tests, Orca install/soul consistency, and shell syntax checks for apps/dispatcher/team.

@@ -274,6 +274,16 @@ def is_test_file(repo: RepoConfig, rel_path: str) -> bool:
     return bool(repo.test_file_regex.search(rel_path))
 
 
+def claude_project_subdir(raw_path: str, *, soul_home: str = "/Users/vyductan") -> str:
+    if raw_path == "~":
+        expanded = soul_home
+    elif raw_path.startswith("~/"):
+        expanded = f"{soul_home}/{raw_path[2:]}"
+    else:
+        expanded = raw_path
+    return re.sub(r"[/.]", "-", expanded)
+
+
 def detect_repo_for_worktree(wt: Path, repos: dict[str, RepoConfig]) -> RepoConfig | None:
     if not wt.exists():
         return None

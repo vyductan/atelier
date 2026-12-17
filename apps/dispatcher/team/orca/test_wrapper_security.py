@@ -5,6 +5,8 @@ import ast
 import importlib.util
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import sys
 
 TEAM_DIR = Path(__file__).resolve().parent.parent
@@ -121,3 +123,14 @@ def test_vdt_qa_browser_pins_cwd_and_checks_hardlinks() -> None:
     assert run_calls == 1
     assert "st_nlink" in source
     assert "S_ISREG" in source
+
+
+def test_check_team_sh_reexecs_to_bash_safely_under_zsh() -> None:
+    check_team = TEAM_DIR / "bin" / "check-team.sh"
+    text = check_team.read_text(encoding="utf-8")
+    expected_head = '#!/usr/bin/env bash\n[ -n "${BASH_VERSION:-}" ] || exec /usr/bin/env bash "$0" "$@"\n'
+    assert text.startswith(expected_head)
+    zsh = shutil.which("zsh")
+    if zsh:
+        res = subprocess.run([zsh, "-n", str(check_team)], capture_output=True, text=True, check=False)
+        assert res.returncode == 0, res.stderr

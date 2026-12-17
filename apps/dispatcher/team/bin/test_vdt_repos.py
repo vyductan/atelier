@@ -234,3 +234,9 @@ def test_detect_repo_for_worktree_and_cli(tmp_path: Path, capsys: pytest.Capture
 
     assert R.main(["get", "atelier", "--config", str(cfg)]) == 2
     capsys.readouterr()
+
+
+def test_claude_project_subdir_maps_paths() -> None:
+    assert R.claude_project_subdir("~/Developer/vyductan/apps/vyductan.dev") == "-Users-vyductan-Developer-vyductan-apps-vyductan-dev"
+    assert R.claude_project_subdir("~/Developer/vyductan/apps/design-canvas") == "-Users-vyductan-Developer-vyductan-apps-design-canvas"
+    assert R.claude_project_subdir("~") == "-Users-vyductan"

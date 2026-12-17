@@ -39,15 +39,16 @@ def test_format_cos_schedules_and_chat() -> None:
     assert "precheck=all" in lines[0]
 
     chat = S.format_cos_chat([{"id": "1c73fe2d-0000", "title": "Run 7", "lastActivityAt": 1797154250904, "lastSaid": "Done  " * 30}])
-    assert "1c73fe2d" in chat
+    assert "1c73fe2d-0000" in chat
     assert chat.endswith("...")
 
 
 def test_format_queues_and_gate_tail(tmp_path: Path) -> None:
     assert S.format_queues(tmp_path) == [
-        "Queues: verdicts=['-'] test=['-'] countersign=['-']",
+        f"Queues ({tmp_path}): verdicts=['-'] test=['-'] countersign=['-']",
         "Recent done (3): ['-']",
     ]
+    assert S._display_path(Path.home() / ".vyductan-team") == "~/.vyductan-team"
     assert S.format_gate_tail(tmp_path) == ["Gate log: (missing)"]
 
     (tmp_path / "verdicts" / "test").mkdir(parents=True)

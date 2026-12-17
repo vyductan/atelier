@@ -257,6 +257,7 @@ def build_settings(bot: str, plugins: list[str]) -> dict:
             _append_unique(allow_reads, repo.raw_path)
             _append_unique(deny_reads, f"{repo.raw_path}/.env")
             _append_unique(deny_reads, f"{repo.raw_path}/.env.*")
+            _append_unique(allow_reads, f"~/.claude/projects/{_REPOS.claude_project_subdir(repo.raw_path)}")
     if bot == "cos":
         perms["deny"] = [r for r in deny if r != "Bash"]
         s["hooks"] = {"PreToolUse": [{"matcher": "Bash", "hooks": [{

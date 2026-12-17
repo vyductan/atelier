@@ -200,12 +200,19 @@
         "~/Library/Application Support/orca/agy-sessions",
         "~/.codex/sessions",
         "~/Developer/vyductan/apps/design-canvas",
+        "~/.claude/projects/-Users-vyductan-Developer-vyductan-apps-design-canvas",
         "~/Developer/vyductan/apps/vn-portfolio",
+        "~/.claude/projects/-Users-vyductan-Developer-vyductan-apps-vn-portfolio",
         "~/Developer/vyductan/apps/vyductan-react",
+        "~/.claude/projects/-Users-vyductan-Developer-vyductan-apps-vyductan-react",
         "~/Developer/vyductan/apps/antigravity-in-chrome",
+        "~/.claude/projects/-Users-vyductan-Developer-vyductan-apps-antigravity-in-chrome",
         "~/Developer/vyductan/apps/test-lab",
+        "~/.claude/projects/-Users-vyductan-Developer-vyductan-apps-test-lab",
         "~/Developer/vyductan/apps/vscode-excalidraw",
-        "~/Developer/vyductan/apps/vscode-md"
+        "~/.claude/projects/-Users-vyductan-Developer-vyductan-apps-vscode-excalidraw",
+        "~/Developer/vyductan/apps/vscode-md",
+        "~/.claude/projects/-Users-vyductan-Developer-vyductan-apps-vscode-md"
       ],
       "denyWrite": [
         "~/.vyductan-team/retro/.claude",

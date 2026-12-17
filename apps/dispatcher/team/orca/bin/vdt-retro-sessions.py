@@ -12,6 +12,7 @@ import argparse
 from dataclasses import dataclass
 from datetime import datetime
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -24,9 +25,21 @@ CLAUDE_PROJECTS_ROOT = Path.home() / ".claude" / "projects"
 AGY_SESSIONS_ROOT = Path.home() / "Library" / "Application Support" / "orca" / "agy-sessions"
 CODEX_SESSIONS_ROOT = Path.home() / ".codex" / "sessions"
 
-# Never list ~/.claude or scan -Users-vyductan--orca-bots-retro: Retro's Seatbelt sandbox
-# grants allowRead only on these exact project subdirectories.
-CLAUDE_PROJECT_ROLES: tuple[tuple[str, str], ...] = (
+
+def _load_vdt_repos():
+    path = Path(__file__).resolve().parents[2] / "bin" / "vdt_repos.py"
+    spec = importlib.util.spec_from_file_location("vdt_repos_retro", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_REPOS = _load_vdt_repos()
+
+_STATIC_CLAUDE_PROJECT_ROLES: tuple[tuple[str, str], ...] = (
     ("-Users-vyductan--orca-bots-cos", "cos"),
     ("-Users-vyductan--orca-bots-dev", "dev"),
     ("-Users-vyductan--orca-bots-review", "review"),
@@ -35,8 +48,27 @@ CLAUDE_PROJECT_ROLES: tuple[tuple[str, str], ...] = (
     ("-Users-vyductan--orca-bots-intake", "intake"),
     ("-Users-vyductan--orca-bots-ops", "ops"),
     ("-Users-vyductan-Developer-vyductan", "handoff"),
-    ("-Users-vyductan-Developer-vyductan-apps-vyductan-dev", "handoff"),
 )
+
+
+def _build_claude_project_roles() -> tuple[tuple[str, str], ...]:
+    roles: list[tuple[str, str]] = list(_STATIC_CLAUDE_PROJECT_ROLES)
+    seen = {subdir for subdir, _ in roles}
+    try:
+        repos = _REPOS.load_repos()
+    except (OSError, ValueError):
+        repos = {}
+    for repo in repos.values():
+        subdir = _REPOS.claude_project_subdir(repo.raw_path)
+        if subdir not in seen:
+            roles.append((subdir, "handoff"))
+            seen.add(subdir)
+    return tuple(roles)
+
+
+# Never list ~/.claude or scan -Users-vyductan--orca-bots-retro: Retro's Seatbelt sandbox
+# grants allowRead only on these exact project subdirectories.
+CLAUDE_PROJECT_ROLES: tuple[tuple[str, str], ...] = _build_claude_project_roles()
 
 ROLE_ORDER: dict[str, int] = {
     "handoff": 0,
