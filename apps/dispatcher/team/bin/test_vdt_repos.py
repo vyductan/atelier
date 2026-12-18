@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import subprocess
 
 import pytest
@@ -240,3 +241,57 @@ def test_claude_project_subdir_maps_paths() -> None:
     assert R.claude_project_subdir("~/Developer/vyductan/apps/vyductan.dev") == "-Users-vyductan-Developer-vyductan-apps-vyductan-dev"
     assert R.claude_project_subdir("~/Developer/vyductan/apps/design-canvas") == "-Users-vyductan-Developer-vyductan-apps-design-canvas"
     assert R.claude_project_subdir("~") == "-Users-vyductan"
+
+
+def _extract_workflow_check_names(wf_dir: Path) -> set[str]:
+    names: set[str] = set()
+    for wf in sorted(list(wf_dir.glob("*.yml")) + list(wf_dir.glob("*.yaml"))):
+        in_jobs = False
+        cur_job: str | None = None
+        cur_name: str | None = None
+
+        def flush_job() -> None:
+            if cur_job is not None:
+                names.add(cur_name or cur_job)
+
+        for line in wf.read_text(encoding="utf-8").splitlines():
+            if re.match(r"^jobs:\s*$", line):
+                in_jobs = True
+                continue
+            if in_jobs and re.match(r"^[A-Za-z0-9_-]+:", line):
+                flush_job()
+                cur_job = None
+                cur_name = None
+                in_jobs = False
+                continue
+            if not in_jobs:
+                continue
+            m_job = re.match(r"^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$", line)
+            if m_job:
+                flush_job()
+                cur_job = m_job.group(1)
+                cur_name = None
+                continue
+            m_name = re.match(r"^    name:\s*(.+?)\s*(?:#.*)?$", line)
+            if m_name and cur_job is not None:
+                raw_name = m_name.group(1).strip()
+                if len(raw_name) >= 2 and raw_name[0] == raw_name[-1] and raw_name[0] in ("'", '"'):
+                    raw_name = raw_name[1:-1]
+                cur_name = raw_name
+        flush_job()
+    return names
+
+
+def test_required_ci_checks_match_gate_and_real_workflows() -> None:
+    import vdt_gate as G
+
+    repos = R.load_repos()
+    assert G.REQUIRED_CI_CHECKS == repos["vyductan.dev"].required_ci_checks
+    for cfg in repos.values():
+        if not cfg.required_ci_checks:
+            continue
+        wf_dir = cfg.path / ".github" / "workflows"
+        if not wf_dir.is_dir():
+            continue
+        available = _extract_workflow_check_names(wf_dir)
+        assert set(cfg.required_ci_checks) <= available, f"{cfg.slug}: missing CI checks in {wf_dir}: {set(cfg.required_ci_checks) - available}"

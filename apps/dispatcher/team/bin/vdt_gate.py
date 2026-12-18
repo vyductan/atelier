@@ -64,6 +64,10 @@ TEST_LOOSENING_RE = re.compile(
     r"\b(?:vi\.mock|vi\.doMock|vi\.stubEnv|vi\.stubGlobal|beforeEach|beforeAll|afterEach|afterAll)\b|\.(?:skip|only|todo)\b"
 )
 RUN_ID_RE = re.compile(r"/actions/runs/(\d+)")
+QUOTA_ANNOTATION_RE = re.compile(
+    r"(?:spending limit|account payments have failed|billing\s*&\s*plans|actions minutes)",
+    re.IGNORECASE,
+)
 WATCH_LIMIT_S = 45 * 60
 CI_WAIT_LIMIT_S = 20 * 60
 DEPLOY_WAIT_LIMIT_S = 10 * 60
@@ -91,6 +95,10 @@ class Refuse(Exception):
 
 
 class Busy(Exception):
+    pass
+
+
+class QuotaBlocked(Exception):
     pass
 
 
@@ -497,6 +505,42 @@ def get_ci_checks(sha: str, *, gh_repo: str | None = None) -> list[dict]:
     return runs
 
 
+def get_check_annotations(check_id: int, *, gh_repo: str | None = None) -> list[dict]:
+    target = gh_repo or GH_REPO
+    done = gh_run("api", f"repos/{target}/check-runs/{check_id}/annotations", timeout=20)
+    if done.returncode != 0:
+        return []
+    try:
+        data = json.loads(done.stdout)
+    except ValueError:
+        return []
+    return data if isinstance(data, list) else []
+
+
+def _detect_quota_block(failed: dict[str, dict], *, gh_repo: str | None = None) -> str | None:
+    """Return quota/billing block reason if any failed check-run hit Actions spending limits."""
+    for item in list(failed.values())[:2]:
+        output = item.get("output")
+        if isinstance(output, dict):
+            for field in ("summary", "text", "title"):
+                val = str(output.get(field) or "").strip()
+                if val and QUOTA_ANNOTATION_RE.search(val):
+                    return val[:200]
+        check_id = item.get("id")
+        if check_id is None:
+            continue
+        anns = (
+            get_check_annotations(int(check_id))
+            if gh_repo is None
+            else get_check_annotations(int(check_id), gh_repo=gh_repo)
+        )
+        for ann in anns:
+            msg = str(ann.get("message") or "").strip()
+            if msg and QUOTA_ANNOTATION_RE.search(msg):
+                return msg[:200]
+    return None
+
+
 def rerun_failed_workflow(run_id: int, *, gh_repo: str | None = None) -> None:
     target = gh_repo or GH_REPO
     done = gh_run("run", "rerun", str(run_id), "--repo", target, "--failed", timeout=30)
@@ -604,6 +648,10 @@ def wait_for_ci(
             return None
 
         if failed and not pending and not missing:
+            quota_msg = _detect_quota_block(failed, gh_repo=None if is_default else gh_repo)
+            if quota_msg:
+                names = ", ".join(sorted(failed))
+                raise QuotaBlocked(f"PR #{pr_num} ({names}): {quota_msg} {pr_url}")
             by_run: dict[int | None, dict[str, dict]] = {}
             for name, item in failed.items():
                 by_run.setdefault(_extract_run_id(item), {})[name] = item
@@ -976,20 +1024,43 @@ def process(
         repo_tag = "" if repo.slug == R.DEFAULT_REPO else f" ({repo.slug})"
         log(f"{branch}{repo_tag}: PR #{pr_num} ({push_sha[:9]}, {len(changed)} file, test={test_verdict}) — chờ CI {pr_url}")
 
-        if is_default_gh:
-            ci_fail = wait_for_ci(branch, pr_num, pr_url, push_sha, prs, ci_timeout, poll_interval)
-        else:
-            ci_fail = wait_for_ci(
-                branch,
-                pr_num,
-                pr_url,
-                push_sha,
-                prs,
-                ci_timeout,
-                poll_interval,
-                gh_repo=repo.gh_repo,
-                required_checks=repo.required_ci_checks,
+        try:
+            if is_default_gh:
+                ci_fail = wait_for_ci(
+                    branch,
+                    pr_num,
+                    pr_url,
+                    push_sha,
+                    prs,
+                    ci_timeout,
+                    poll_interval,
+                    required_checks=repo.required_ci_checks,
+                )
+            else:
+                ci_fail = wait_for_ci(
+                    branch,
+                    pr_num,
+                    pr_url,
+                    push_sha,
+                    prs,
+                    ci_timeout,
+                    poll_interval,
+                    gh_repo=repo.gh_repo,
+                    required_checks=repo.required_ci_checks,
+                )
+        except QuotaBlocked as why:
+            log(f"{branch}{repo_tag}: CI BỊ CHẶN QUOTA: {why}")
+            settle_file(
+                path,
+                verdict,
+                "ci_quota",
+                str(why),
+                extra={"pr": pr_num, "pr_url": pr_url, "sha_pushed": push_sha, "test_verdict": test_verdict, "repo": repo.slug},
             )
+            prs.pop(branch, None)
+            _write_json(prs_file(), prs)
+            ping(f"{repo.slug} gate: hết quota GitHub Actions", f"{branch}: {why}")
+            return
         if ci_fail:
             log(f"{branch}{repo_tag}: CI THẤT BẠI: {ci_fail}")
             settle_file(

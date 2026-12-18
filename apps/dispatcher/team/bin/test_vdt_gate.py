@@ -66,6 +66,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         "prs": {},  # number -> dict
         "next_pr": 1,
         "checks_by_sha": {},  # sha -> callable() | list[dict]
+        "annotations_by_id": {},  # check_id -> list[dict]
         "reruns": [],  # list of run_ids rerun
     }
 
@@ -113,6 +114,9 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     def rerun_failed_workflow(run_id: int):
         gh_state["reruns"].append(run_id)
 
+    def get_check_annotations(check_id: int, *, gh_repo: str | None = None) -> list[dict]:
+        return list(gh_state["annotations_by_id"].get(check_id, []))
+
     def get_pr_view(pr_num: int):
         return dict(gh_state["prs"][pr_num])
 
@@ -137,6 +141,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(G, "find_open_pr", find_open_pr)
     monkeypatch.setattr(G, "create_pr", create_pr)
     monkeypatch.setattr(G, "get_ci_checks", get_ci_checks)
+    monkeypatch.setattr(G, "get_check_annotations", get_check_annotations)
     monkeypatch.setattr(G, "rerun_failed_workflow", rerun_failed_workflow)
     monkeypatch.setattr(G, "get_pr_view", get_pr_view)
     monkeypatch.setattr(G, "merge_pr", merge_pr)
@@ -886,3 +891,84 @@ def test_merge_pr_passes_skip_main_ci_trailer_without_skip_ci(monkeypatch: pytes
     assert "[skip ci]" not in lowered
     assert "[ci skip]" not in lowered
     assert "[vercel skip]" not in lowered
+
+
+def test_ci_billing_quota_block_skips_rerun_and_settles_ci_quota(world) -> None:
+    before = world["remote_main"]()
+    sha = world["branch"]("agent/0123abcd", {"apps/web/src/b.ts": "2\n"})
+    world["review"]("agent/0123abcd", sha)
+    world["tester"]("agent/0123abcd", sha, "pass")
+    world["gh_state"]["checks_by_sha"][sha] = [
+        {
+            "id": 900 + i,
+            "name": n,
+            "status": "completed",
+            "conclusion": "failure" if n == "changes" else "skipped",
+            "details_url": f"https://github.com/vyductan/vyductan.dev/actions/runs/888/job/{900 + i}",
+            "app": {"slug": "github-actions"},
+        }
+        for i, n in enumerate(REQUIRED)
+    ]
+    world["gh_state"]["annotations_by_id"][900] = [
+        {
+            "annotation_level": "failure",
+            "message": (
+                "The job was not started because recent account payments have failed or your spending "
+                "limit needs to be increased. Please check the 'Billing & plans' section in your settings"
+            ),
+        }
+    ]
+    G.main([])
+    assert world["gh_state"]["reruns"] == []
+    assert world["remote_main"]() == before
+    assert outcome(world["state"]) == ["ci_quota"]
+    gate_log = (world["state"] / "gate.log").read_text()
+    assert "CI BỊ CHẶN QUOTA" in gate_log
+    assert any("hết quota GitHub Actions" in p for p in world["pings"])
+
+
+def test_default_repo_uses_required_ci_checks_from_repos_json(world, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repos_cfg = tmp_path / "repos.json"
+    repos_cfg.write_text(
+        json.dumps(
+            {
+                "default": "vyductan.dev",
+                "repos": {
+                    "vyductan.dev": {
+                        "path": str(world["repo"]),
+                        "default_branch": "main",
+                        "base_ref": "origin/main",
+                        "has_remote": True,
+                        "gh_repo": "vyductan/vyductan.dev",
+                        "ship_mode": "github-pr-vercel",
+                        "qa_mode": "vyductan-e2e",
+                        "allow_prefix": ["apps/web/src/"],
+                        "forbidden_regex": "",
+                        "test_file_regex": r"(^apps/web/tests/|(^|/)[^/]+\.(test|spec)\.[a-z]+$)",
+                        "pnpm_dir": ".",
+                        "has_cargo": False,
+                        "sibling_links": [],
+                        "required_ci_checks": ["custom-check"],
+                        "check_steps": [],
+                        "post_merge_note": "",
+                    }
+                },
+            }
+        )
+    )
+    monkeypatch.setattr(G, "REPOS_CONFIG", repos_cfg)
+    sha = world["branch"]("agent/0123abcd", {"apps/web/src/b.ts": "2\n"})
+    world["review"]("agent/0123abcd", sha)
+    world["tester"]("agent/0123abcd", sha, "pass")
+    world["gh_state"]["checks_by_sha"][sha] = [
+        {
+            "id": 1,
+            "name": "custom-check",
+            "status": "completed",
+            "conclusion": "success",
+            "details_url": "https://github.com/vyductan/vyductan.dev/actions/runs/999/job/1",
+            "app": {"slug": "github-actions"},
+        }
+    ]
+    G.main([])
+    assert outcome(world["state"]) == ["deployed"]
