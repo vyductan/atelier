@@ -1,4 +1,4 @@
-"""vdt_gate.py on a real temp bare repo: dual verdicts, countersign, PR + 5-job CI + rerun, merge, Vercel watch.
+"""vdt_gate.py on a real temp bare repo: dual verdicts, countersign, PR + 4-job CI + rerun, merge, Vercel watch.
 
     PYTHONDONTWRITEBYTECODE=1 uv run --with pytest pytest -q team/bin/test_vdt_gate.py
 """
@@ -12,7 +12,7 @@ import pytest
 
 import vdt_gate as G
 
-REQUIRED = ("lint", "format", "typecheck", "test-web", "test-ui")
+REQUIRED = ("changes", "static-check", "test-web", "test-ui")
 
 
 def sh(cwd: Path, *args: str) -> str:
@@ -297,7 +297,7 @@ def test_repeat_ci_failure_settles_ci_failed_without_merge(world) -> None:
         calls += 1
         return [
             {"id": 100 * calls + i, "name": n, "status": "completed",
-             "conclusion": "failure" if n == "typecheck" else "success",
+             "conclusion": "failure" if n == "static-check" else "success",
              "completed_at": f"2026-12-13T00:0{calls}:00Z",
              "details_url": f"https://github.com/vyductan/vyductan.dev/actions/runs/777/job/{i + 1}",
              "app": {"slug": "github-actions"}}
@@ -801,3 +801,88 @@ def test_github_pr_non_default_repo_skips_vercel_and_merges(multi_repo_world, mo
     gate_log = (w["state"] / "gate.log").read_text()
     assert "MERGED: PR #7" in gate_log
     assert "Reload extension in chrome://extensions" in gate_log
+
+
+@pytest.mark.parametrize(
+    ("files", "conclusions"),
+    [
+        (
+            {"apps/web/src/b.ts": "2\n"},
+            {"changes": "success", "static-check": "success", "test-web": "success", "test-ui": "skipped"},
+        ),
+        (
+            {"docs/guide.md": "# doc\n"},
+            {"changes": "success", "static-check": "skipped", "test-web": "skipped", "test-ui": "skipped"},
+        ),
+    ],
+)
+def test_skipped_path_filtered_checks_pass_and_merge(world, files: dict[str, str], conclusions: dict[str, str]) -> None:
+    sha = world["branch"]("agent/0123abcd", files)
+    world["review"]("agent/0123abcd", sha)
+    world["tester"]("agent/0123abcd", sha, "pass")
+    world["gh_state"]["checks_by_sha"][sha] = [
+        {
+            "id": i + 1,
+            "name": n,
+            "status": "completed",
+            "conclusion": conclusions[n],
+            "details_url": f"https://github.com/vyductan/vyductan.dev/actions/runs/600/job/{i + 1}",
+            "app": {"slug": "github-actions"},
+        }
+        for i, n in enumerate(REQUIRED)
+    ]
+    G.main([])
+    assert outcome(world["state"]) == ["deployed"]
+    assert world["gh_state"]["reruns"] == []
+
+
+def test_changes_job_failure_blocks_merge_even_when_downstream_skipped(world) -> None:
+    before = world["remote_main"]()
+    sha = world["branch"]("agent/0123abcd", {"apps/web/src/b.ts": "2\n"})
+    world["review"]("agent/0123abcd", sha)
+    world["tester"]("agent/0123abcd", sha, "pass")
+    calls = 0
+
+    def failing_changes():
+        nonlocal calls
+        calls += 1
+        return [
+            {
+                "id": 100 * calls + i,
+                "name": n,
+                "status": "completed",
+                "conclusion": "failure" if n == "changes" else "skipped",
+                "completed_at": f"2026-12-18T00:0{calls}:00Z",
+                "details_url": f"https://github.com/vyductan/vyductan.dev/actions/runs/778/job/{i + 1}",
+                "app": {"slug": "github-actions"},
+            }
+            for i, n in enumerate(REQUIRED)
+        ]
+
+    world["gh_state"]["checks_by_sha"][sha] = failing_changes
+    G.main([])
+    assert world["gh_state"]["reruns"] == [778]
+    assert world["remote_main"]() == before
+    assert outcome(world["state"]) == ["ci_failed"]
+    assert any("CI lỗi" in p for p in world["pings"])
+
+
+def test_merge_pr_passes_skip_main_ci_trailer_without_skip_ci(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorded: list[tuple[str, ...]] = []
+
+    def fake_gh_run(*args: str, timeout: int = 60):
+        recorded.append(args)
+        return subprocess.CompletedProcess(args=["gh", *args], returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(G, "gh_run", fake_gh_run)
+    sha = "a" * 40
+    G.merge_pr(42, sha)
+    assert len(recorded) == 1
+    cmd = recorded[0]
+    assert "--body" in cmd
+    body = cmd[cmd.index("--body") + 1]
+    assert "Skip-Main-CI: pr-verified" in body
+    lowered = body.lower()
+    assert "[skip ci]" not in lowered
+    assert "[ci skip]" not in lowered
+    assert "[vercel skip]" not in lowered

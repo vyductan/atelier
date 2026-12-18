@@ -72,7 +72,8 @@ RERUN_PROPAGATION_GRACE_S = 45.0
 LOCAL_CHECK_TIMEOUT_S = 10 * 60
 GATE_PATH = "/Users/vyductan/.cargo/bin:/Users/vyductan/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-REQUIRED_CI_CHECKS = ("lint", "format", "typecheck", "test-web", "test-ui")
+REQUIRED_CI_CHECKS = ("changes", "static-check", "test-web", "test-ui")
+SKIP_MAIN_CI_TRAILER = "Skip-Main-CI: pr-verified"
 TEST_FILE_RE = re.compile(r"(^apps/web/tests/|(^|/)[^/]+\.(test|spec)\.[a-z]+$)", re.IGNORECASE)
 
 #: What a bot change MAY ship by itself (lower case): the app's own code.
@@ -516,9 +517,10 @@ def get_pr_view(pr_num: int, *, gh_repo: str | None = None) -> dict:
 
 def merge_pr(pr_num: int, head_sha: str, *, gh_repo: str | None = None) -> None:
     target = gh_repo or GH_REPO
+    body = f"PR #{pr_num} verified by CI before squash-merge.\n\n{SKIP_MAIN_CI_TRAILER}"
     done = gh_run(
         "pr", "merge", str(pr_num), "--repo", target, "--squash", "--delete-branch",
-        "--match-head-commit", head_sha,
+        "--match-head-commit", head_sha, "--body", body,
     )
     if done.returncode != 0:
         raise Refuse(f"gh pr merge #{pr_num} hỏng: {done.stderr.strip()[:200]}")

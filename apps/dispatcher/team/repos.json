@@ -21,9 +21,8 @@
       "has_cargo": false,
       "sibling_links": [],
       "required_ci_checks": [
-        "lint",
-        "format",
-        "typecheck",
+        "changes",
+        "static-check",
         "test-web",
         "test-ui"
       ],
