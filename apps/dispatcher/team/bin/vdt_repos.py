@@ -19,14 +19,13 @@ REPO_SLUG_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,39}\Z")
 REF_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,119}\Z")
 GH_REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\Z")
 
-FORBIDDEN_SLUGS = frozenset({"atelier", "database", "scripts"})
-VALID_SHIP_MODES = frozenset({"github-pr-vercel", "github-pr", "local-merge"})
+FORBIDDEN_SLUGS = frozenset({"atelier", "scripts"})
+VALID_SHIP_MODES = frozenset({"github-pr-vercel", "github-pr", "local-merge", "supabase-migrate"})
 VALID_QA_MODES = frozenset({"vyductan-e2e", "check-only"})
 
 UNIVERSAL_FORBIDDEN_RE = re.compile(
     r"(^|/)\.env"
     r"|(^|/)\.(claude|git|github)(/|$)"
-    r"|(^|/)migrations(/|$)"
     r"|(^|/)[^/]*\.config\.[a-z]+$"
     r"|(^|/)tsconfig[^/]*\.json$"
     r"|(^|/)package\.json$"
@@ -39,6 +38,7 @@ UNIVERSAL_FORBIDDEN_RE = re.compile(
     r"|(^|/)\.vercelignore$",
     re.IGNORECASE,
 )
+MIGRATIONS_DIR_RE = re.compile(r"(^|/)migrations(/|$)", re.IGNORECASE)
 
 _GIT_BIN = "/usr/bin/git" if os.path.exists("/usr/bin/git") else "git"
 
@@ -90,7 +90,6 @@ def _validate_path_safety(slug: str, raw_path: str, repo_path: Path, home: Path)
 
     forbidden_roots = (
         (resolved_home / "Developer" / "vyductan" / "apps" / "atelier").resolve(),
-        (resolved_home / "Developer" / "vyductan" / "database").resolve(),
         (resolved_home / "Developer" / "vyductan" / "scripts").resolve(),
         (resolved_home / ".orca").resolve(),
         (resolved_home / ".atelier").resolve(),
@@ -187,8 +186,8 @@ def _parse_repo_entry(slug: str, raw: object, home: Path) -> RepoConfig:
         if not isinstance(cmd, list) or not cmd or not all(isinstance(tok, str) and tok for tok in cmd):
             raise ValueError(f"repo {slug!r} invalid check_steps command: {cmd!r}")
         check_steps.append(tuple(cmd))
-    if ship_mode == "local-merge" and not check_steps:
-        raise ValueError(f"repo {slug!r} (local-merge) requires non-empty check_steps")
+    if ship_mode in ("local-merge", "supabase-migrate") and not check_steps:
+        raise ValueError(f"repo {slug!r} ({ship_mode}) requires non-empty check_steps")
 
     post_merge_note = str(raw.get("post_merge_note") or "").strip()
 
@@ -262,6 +261,8 @@ def is_forbidden_path(repo: RepoConfig, rel_path: str) -> bool:
     if not p.startswith(prefixes):
         return True
     if UNIVERSAL_FORBIDDEN_RE.search(p):
+        return True
+    if repo.ship_mode != "supabase-migrate" and MIGRATIONS_DIR_RE.search(p):
         return True
     if repo.forbidden_regex is not None and repo.forbidden_regex.search(p):
         return True

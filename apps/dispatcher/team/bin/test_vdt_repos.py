@@ -38,7 +38,7 @@ def _base_vyductan_entry(path: str) -> dict:
     }
 
 
-def test_real_repos_json_loads_all_8_repos() -> None:
+def test_real_repos_json_loads_all_9_repos() -> None:
     repos = R.load_repos()
     expected = {
         "vyductan.dev",
@@ -49,6 +49,7 @@ def test_real_repos_json_loads_all_8_repos() -> None:
         "test-lab",
         "vscode-excalidraw",
         "vscode-md",
+        "database",
     }
     assert set(repos.keys()) == expected
     assert repos["vyductan.dev"].ship_mode == "github-pr-vercel"
@@ -59,11 +60,15 @@ def test_real_repos_json_loads_all_8_repos() -> None:
     assert repos["vscode-excalidraw"].sibling_links == ("vyductan.dev",)
     assert repos["vscode-md"].sibling_links == ("vyductan-react",)
     assert repos["antigravity-in-chrome"].ship_mode == "github-pr"
+    assert repos["database"].ship_mode == "supabase-migrate"
+    assert repos["database"].base_ref == "main"
+    assert repos["database"].allow_prefix == ("supabase/migrations/",)
+    assert repos["database"].pnpm_dir == ""
     for cfg in repos.values():
         assert R.FORBIDDEN_SLUGS.isdisjoint({cfg.slug})
 
 
-@pytest.mark.parametrize("bad_slug", ["atelier", "database", "scripts", "--flag", "../x", "a b", "BAD"])
+@pytest.mark.parametrize("bad_slug", ["atelier", "scripts", "--flag", "../x", "a b", "BAD"])
 def test_rejects_forbidden_or_invalid_slugs(tmp_path: Path, bad_slug: str) -> None:
     cfg = _write_cfg(
         tmp_path,
@@ -80,7 +85,6 @@ def test_rejects_forbidden_or_invalid_slugs(tmp_path: Path, bad_slug: str) -> No
     "bad_path",
     [
         "~/Developer/vyductan/apps/atelier",
-        "~/Developer/vyductan/database",
         "~/Developer/vyductan/scripts",
         "~/.orca/bots/dev",
         "~/.atelier/openmausbot",
@@ -88,7 +92,7 @@ def test_rejects_forbidden_or_invalid_slugs(tmp_path: Path, bad_slug: str) -> No
         "~",
         "/",
         "~/Developer/vyductan",
-        "~/Developer/vyductan/apps/../database",
+        "~/Developer/vyductan/apps/../scripts",
     ],
 )
 def test_rejects_protected_or_root_paths(tmp_path: Path, bad_path: str) -> None:
@@ -180,6 +184,20 @@ def test_allowlist_and_test_file_rules_per_repo() -> None:
     assert not R.is_forbidden_path(ve, "mcp/local-store.ts")
     assert R.is_forbidden_path(ve, "scripts/package.mjs")
     assert R.is_forbidden_path(ve, "package.json")
+
+    db = repos["database"]
+    assert not R.is_forbidden_path(db, "supabase/migrations/20261219120000_test.sql")
+    for blocked in (
+        "supabase/legacy-migrations/old.sql",
+        "tools/db-push.mjs",
+        "package.json",
+        ".env",
+        ".github/workflows/ci.yml",
+        "supabase/migrations/../legacy-migrations/old.sql",
+    ):
+        assert R.is_forbidden_path(db, blocked), f"database must block {blocked}"
+    # App repos still block any migrations/ directory.
+    assert R.is_forbidden_path(repos["vyductan.dev"], "apps/web/src/migrations/001.sql")
 
 
 def test_detect_repo_for_worktree_and_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

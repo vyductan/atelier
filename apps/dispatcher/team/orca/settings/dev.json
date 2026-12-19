@@ -1742,7 +1742,14 @@
       "Edit(~/Developer/vyductan/apps/vscode-md/.git/hooks/**)",
       "Edit(~/Developer/vyductan/apps/vscode-md/.git/config)",
       "Edit(~/Developer/vyductan/apps/vscode-md/.git/HEAD)",
-      "Edit(~/Developer/vyductan/apps/vscode-md/.git/info/**)"
+      "Edit(~/Developer/vyductan/apps/vscode-md/.git/info/**)",
+      "Edit(~/Developer/vyductan/database/.git/refs/heads/main)",
+      "Edit(~/Developer/vyductan/database/.git/refs/heads/main.lock)",
+      "Edit(~/Developer/vyductan/database/.git/packed-refs)",
+      "Edit(~/Developer/vyductan/database/.git/hooks/**)",
+      "Edit(~/Developer/vyductan/database/.git/config)",
+      "Edit(~/Developer/vyductan/database/.git/HEAD)",
+      "Edit(~/Developer/vyductan/database/.git/info/**)"
     ],
     "additionalDirectories": [
       "~/Developer/vyductan-agent",
@@ -1796,7 +1803,11 @@
         "~/Developer/vyductan/apps/vscode-md/.git/objects",
         "~/Developer/vyductan/apps/vscode-md/.git/refs/heads/agent",
         "~/Developer/vyductan/apps/vscode-md/.git/logs/refs/heads/agent",
-        "~/Developer/vyductan/apps/vscode-md/.git/worktrees"
+        "~/Developer/vyductan/apps/vscode-md/.git/worktrees",
+        "~/Developer/vyductan/database/.git/objects",
+        "~/Developer/vyductan/database/.git/refs/heads/agent",
+        "~/Developer/vyductan/database/.git/logs/refs/heads/agent",
+        "~/Developer/vyductan/database/.git/worktrees"
       ],
       "denyRead": [
         "~/.ssh",
@@ -1863,6 +1874,7 @@
         "~/Developer/vyductan/apps/test-lab/.git",
         "~/Developer/vyductan/apps/vscode-excalidraw/.git",
         "~/Developer/vyductan/apps/vscode-md/.git",
+        "~/Developer/vyductan/database/.git",
         "~/Developer/vyductan/apps/vyductan-react",
         "~/Developer/vyductan/apps/vyductan.dev"
       ],
@@ -1893,6 +1905,7 @@
         "~/Developer/vyductan/apps/test-lab",
         "~/Developer/vyductan/apps/vscode-excalidraw",
         "~/Developer/vyductan/apps/vscode-md",
+        "~/Developer/vyductan/database",
         "~/Developer/vyductan/apps/vyductan.dev"
       ]
     },

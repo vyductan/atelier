@@ -256,6 +256,31 @@
         ]
       ],
       "post_merge_note": "Pull main & install locally if needed: cd ~/Developer/vyductan/apps/vscode-md && pnpm install:local, then Developer: Reload Window"
+    },
+    "database": {
+      "path": "~/Developer/vyductan/database",
+      "default_branch": "main",
+      "base_ref": "main",
+      "has_remote": true,
+      "gh_repo": "vyductan/vyductan-database",
+      "ship_mode": "supabase-migrate",
+      "qa_mode": "check-only",
+      "allow_prefix": [
+        "supabase/migrations/"
+      ],
+      "forbidden_regex": "",
+      "test_file_regex": "",
+      "pnpm_dir": "",
+      "has_cargo": false,
+      "sibling_links": [],
+      "required_ci_checks": [],
+      "check_steps": [
+        [
+          "node",
+          "tools/check-migrations.mjs"
+        ]
+      ],
+      "post_merge_note": "Migration pushed to prod & merged locally to database/main. Run `git push origin main` in ~/Developer/vyductan/database when ready to sync GitHub."
     }
   }
 }

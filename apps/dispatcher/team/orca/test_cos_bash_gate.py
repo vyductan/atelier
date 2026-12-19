@@ -26,6 +26,7 @@ VDT_COUNTERSIGN = (
     'agent/0123abcd 0123456789abcdef0123456789abcdef01234567 "old test asserted buggy behavior"'
 )
 VDT_NIGHT = "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-night.sh"
+VDT_DB_PROBE = "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-db-probe.sh"
 VDT_BOT_ITEM = "/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/orca/bin/vdt-bot-item.sh <<'ITEM'"
 
 
@@ -115,4 +116,8 @@ def test_hook_exit_codes() -> None:
     assert run({"tool_name": "Bash", "tool_input": {"command": "orca orchestration inbox"}}).returncode == 0
     assert run({"tool_name": "Bash", "tool_input": {"command": VDT_GATE}}).returncode == 0
     assert run({"tool_name": "Bash", "tool_input": {"command": VDT_BOT_ITEM + '\n{"action":"list"}\nITEM'}}).returncode == 0
+    assert run({"tool_name": "Bash", "tool_input": {"command": VDT_DB_PROBE + " migrations"}}).returncode == 0
+    assert run({"tool_name": "Bash", "tool_input": {"command": VDT_DB_PROBE + " sql <<'SQL'\nSELECT 1\nSQL"}}).returncode == 0
+    assert run({"tool_name": "Bash", "tool_input": {"command": VDT_DB_PROBE + " push"}}).returncode == 2
+    assert run({"tool_name": "Bash", "tool_input": {"command": VDT_DB_PROBE + " migrations; id"}}).returncode == 2
     assert run({"tool_name": "Read", "tool_input": {"file_path": "/etc/hosts"}}).returncode == 0

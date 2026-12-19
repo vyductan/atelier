@@ -22,6 +22,12 @@ COUNTERSIGN_CMD = re.compile(
 NIGHT_CMD = re.compile(
     r"^/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-night\.sh (?:check|done)$"
 )
+DB_MIGRATIONS_CMD = re.compile(
+    r"^/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-db-probe\.sh migrations$"
+)
+DB_SQL_OPENER = re.compile(
+    r"^/bin/zsh -f /Users/vyductan/Developer/vyductan/apps/atelier/apps/dispatcher/team/bin/vdt-db-probe\.sh sql <<'SQL'$"
+)
 OPENER = re.compile(
     r"^orca orchestration send --to bot:(?:Dev|Review|Tester|QA|Retro) --type (?:handoff|question) --chat new"
     r' --subject "[A-Za-z0-9 ._:-]{1,80}" --body-file - <<' r"'BRIEF'$"
@@ -34,6 +40,8 @@ FORMS = (
     "`/bin/zsh -f .../team/bin/vdt-gate.sh`, "
     '`/bin/zsh -f .../team/bin/vdt-countersign.sh agent/<8 hex> <sha40> "<reason>"`, '
     "`/bin/zsh -f .../team/bin/vdt-night.sh <check|done>`, "
+    "`/bin/zsh -f .../team/bin/vdt-db-probe.sh migrations`, "
+    "`/bin/zsh -f .../team/bin/vdt-db-probe.sh sql <<'SQL' ... SQL`, "
     "`/bin/zsh -f .../team/orca/bin/vdt-bot-item.sh <<'ITEM' ... ITEM`, "
     "or `orca orchestration send --to bot:<Dev|Review|QA|Tester|Retro> --type <handoff|question> --chat new "
     '--subject "<words>" --body-file - <<\'BRIEF\' ... BRIEF`'
@@ -47,6 +55,7 @@ def verdict(command: str) -> str | None:
         or GATE_CMD.match(command)
         or COUNTERSIGN_CMD.match(command)
         or NIGHT_CMD.match(command)
+        or DB_MIGRATIONS_CMD.match(command)
     ):
         return None
     lines = command.split("\n")
@@ -54,6 +63,8 @@ def verdict(command: str) -> str | None:
         delim = "BRIEF"
     elif BOT_ITEM_OPENER.match(lines[0]):
         delim = "ITEM"
+    elif DB_SQL_OPENER.match(lines[0]):
+        delim = "SQL"
     else:
         return FORMS
     if len(lines) < 3 or lines[-1] != delim:

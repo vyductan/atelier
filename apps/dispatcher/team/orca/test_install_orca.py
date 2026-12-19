@@ -440,9 +440,9 @@ def test_cos_soul_uses_progress_based_rework_policy_with_5_round_fuse() -> None:
     assert "rework rounds < 5" in cos_soul
 
 
-def test_multi_repo_settings_and_souls_cover_all_8_repos() -> None:
+def test_multi_repo_settings_and_souls_cover_all_9_repos() -> None:
     repos = install_orca._REPOS.load_repos(install_orca.TEAM / "repos.json", home=install_orca.HOME)
-    assert len(repos) == 8
+    assert len(repos) == 9
 
     dev_cfg = install_orca.build_settings("dev", [])
     dev_sb = dev_cfg["sandbox"]["filesystem"]

@@ -972,3 +972,29 @@ def test_default_repo_uses_required_ci_checks_from_repos_json(world, tmp_path: P
     ]
     G.main([])
     assert outcome(world["state"]) == ["deployed"]
+
+
+def test_parse_migration_list_json_and_table() -> None:
+    json_out = (
+        "Connecting to remote database...\n"
+        '{"migrations":['
+        '{"local":"20261214103226","remote":"20261214103226","time":"2026-12-14 10:32:26"},'
+        '{"local":"20261219120000","remote":"","time":""}'
+        '],"message":"Migrations listed"}\n'
+    )
+    local_only, remote = G.parse_migration_list(json_out)
+    assert local_only == ["20261219120000"]
+    assert remote == ["20261214103226"]
+
+    table_out = (
+        "   Local          | Remote         | Time (UTC)\n"
+        "  ----------------|----------------|--------------------\n"
+        "   20261214103226 | 20261214103226 | 2026-12-14 10:32:26\n"
+        "   20261219120000 |                |\n"
+    )
+    local_only_t, remote_t = G.parse_migration_list(table_out)
+    assert local_only_t == ["20261219120000"]
+    assert remote_t == ["20261214103226"]
+
+    with pytest.raises(ValueError):
+        G.parse_migration_list("unexpected garbage output with no rows")

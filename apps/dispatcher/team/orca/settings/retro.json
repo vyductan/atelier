@@ -174,7 +174,9 @@
         "~/Developer/vyductan/apps/vscode-excalidraw/.env",
         "~/Developer/vyductan/apps/vscode-excalidraw/.env.*",
         "~/Developer/vyductan/apps/vscode-md/.env",
-        "~/Developer/vyductan/apps/vscode-md/.env.*"
+        "~/Developer/vyductan/apps/vscode-md/.env.*",
+        "~/Developer/vyductan/database/.env",
+        "~/Developer/vyductan/database/.env.*"
       ],
       "allowRead": [
         "~/.config/git",
@@ -212,7 +214,9 @@
         "~/Developer/vyductan/apps/vscode-excalidraw",
         "~/.claude/projects/-Users-vyductan-Developer-vyductan-apps-vscode-excalidraw",
         "~/Developer/vyductan/apps/vscode-md",
-        "~/.claude/projects/-Users-vyductan-Developer-vyductan-apps-vscode-md"
+        "~/.claude/projects/-Users-vyductan-Developer-vyductan-apps-vscode-md",
+        "~/Developer/vyductan/database",
+        "~/.claude/projects/-Users-vyductan-Developer-vyductan-database"
       ],
       "denyWrite": [
         "~/.vyductan-team/retro/.claude",

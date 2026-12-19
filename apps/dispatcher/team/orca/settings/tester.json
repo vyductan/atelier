@@ -34,6 +34,7 @@
       "~/Developer/vyductan/apps/test-lab/.git",
       "~/Developer/vyductan/apps/vscode-excalidraw/.git",
       "~/Developer/vyductan/apps/vscode-md/.git",
+      "~/Developer/vyductan/database/.git",
       "~/Developer/vyductan/apps/vyductan-react",
       "~/Developer/vyductan/apps/vyductan.dev"
     ],
@@ -48,6 +49,7 @@
       "Read(~/Developer/vyductan/apps/test-lab/.git/**)",
       "Read(~/Developer/vyductan/apps/vscode-excalidraw/.git/**)",
       "Read(~/Developer/vyductan/apps/vscode-md/.git/**)",
+      "Read(~/Developer/vyductan/database/.git/**)",
       "Read(~/Developer/vyductan/apps/vyductan-react/**)",
       "Read(~/Developer/vyductan/apps/vyductan.dev/**)"
     ],
@@ -181,6 +183,7 @@
         "~/Developer/vyductan/apps/test-lab/.git",
         "~/Developer/vyductan/apps/vscode-excalidraw/.git",
         "~/Developer/vyductan/apps/vscode-md/.git",
+        "~/Developer/vyductan/database/.git",
         "~/Developer/vyductan/apps/vyductan-react",
         "~/Developer/vyductan/apps/vyductan.dev"
       ],
@@ -199,7 +202,8 @@
         "~/Developer/vyductan/apps/antigravity-in-chrome",
         "~/Developer/vyductan/apps/test-lab",
         "~/Developer/vyductan/apps/vscode-excalidraw",
-        "~/Developer/vyductan/apps/vscode-md"
+        "~/Developer/vyductan/apps/vscode-md",
+        "~/Developer/vyductan/database"
       ]
     },
     "network": {

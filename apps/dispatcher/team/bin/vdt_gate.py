@@ -73,6 +73,10 @@ CI_WAIT_LIMIT_S = 20 * 60
 DEPLOY_WAIT_LIMIT_S = 10 * 60
 CI_POLL_INTERVAL_S = 20.0
 RERUN_PROPAGATION_GRACE_S = 45.0
+MIGRATION_FILE_RE = re.compile(r"^supabase/migrations/(\d{14})_[a-z0-9_]+\.sql$")
+MIGRATION_ROW_RE = re.compile(r"^\s*(\d{8,14})?\s*\|\s*(\d{8,14})?\s*\|")
+LOCAL_MIGRATE_TIMEOUT_S = 180
+E2E_REFRESH_TIMEOUT_S = 180
 LOCAL_CHECK_TIMEOUT_S = 10 * 60
 GATE_PATH = "/Users/vyductan/.cargo/bin:/Users/vyductan/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -844,6 +848,228 @@ def run_local_checks(repo: R.RepoConfig, push_sha: str) -> str | None:
     return None
 
 
+def parse_migration_list(output: str) -> tuple[list[str], list[str]]:
+    """Return (local_only_versions, remote_versions) from `supabase migration list --linked`.
+
+    Supports both JSON output (Supabase CLI non-TTY) and legacy pipe-delimited table output.
+    Raises ValueError if the output cannot be parsed into at least one migration row.
+    """
+    local_only: list[str] = []
+    remote_versions: list[str] = []
+    parsed_rows = 0
+
+    for line in output.splitlines():
+        s = line.strip()
+        if s.startswith("{") and '"migrations"' in s:
+            try:
+                payload = json.loads(s)
+            except ValueError:
+                continue
+            rows = payload.get("migrations")
+            if isinstance(rows, list):
+                for row in rows:
+                    if not isinstance(row, dict):
+                        continue
+                    loc = str(row.get("local") or "").strip()
+                    rem = str(row.get("remote") or "").strip()
+                    if loc or rem:
+                        parsed_rows += 1
+                    if loc and not rem:
+                        local_only.append(loc)
+                    if rem:
+                        remote_versions.append(rem)
+                return local_only, remote_versions
+
+    for line in output.splitlines():
+        m = MIGRATION_ROW_RE.match(line)
+        if not m:
+            continue
+        loc, rem = m.group(1) or "", m.group(2) or ""
+        if loc or rem:
+            parsed_rows += 1
+        if loc and not rem:
+            local_only.append(loc)
+        if rem:
+            remote_versions.append(rem)
+
+    if parsed_rows == 0:
+        raise ValueError("could not parse any migration rows from supabase migration list output")
+    return local_only, remote_versions
+
+
+def run_supabase_cmd(args: list[str], cwd: Path, timeout: int = LOCAL_MIGRATE_TIMEOUT_S) -> subprocess.CompletedProcess[str]:
+    env = dict(os.environ, CI="1", PATH=GATE_PATH)
+    return subprocess.run(
+        args,
+        cwd=str(cwd),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def _changed_migration_statuses(branch_sha: str, main_sha: str, cwd: Path) -> list[tuple[str, str]]:
+    out = git(*NO_HOOKS, "diff", "--name-status", f"{main_sha}..{branch_sha}", cwd=cwd)
+    rows: list[tuple[str, str]] = []
+    for line in out.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("\t")
+        if len(parts) >= 2:
+            rows.append((parts[0].strip(), parts[-1].strip()))
+    return rows
+
+
+def _process_supabase_migrate(
+    path: Path,
+    verdict: dict,
+    branch: str,
+    push_sha: str,
+    main_sha: str,
+    changed: list[str],
+    test_verdict: str,
+    repo: R.RepoConfig,
+    check_only: bool,
+) -> None:
+    if check_only:
+        log(
+            f"{branch} ({repo.slug}): sẽ kiểm check-migrations + migration list + db push --dry-run/--yes "
+            f"+ local-merge {push_sha[:9]} -> {repo.default_branch} ({len(changed)} file, test={test_verdict})"
+        )
+        return
+
+    cur_br = git("branch", "--show-current", cwd=repo.path)
+    if cur_br != repo.default_branch:
+        raise Busy(f"{repo.slug} đang ở nhánh '{cur_br}', không phải '{repo.default_branch}'")
+    if git("status", "--porcelain", cwd=repo.path):
+        raise Busy(f"{repo.slug} working tree đang bẩn — chờ sạch rồi gọi lại vdt-gate.sh")
+
+    statuses = _changed_migration_statuses(push_sha, main_sha, cwd=repo.path)
+    our_versions: list[str] = []
+    for status, rel in statuses:
+        if status != "A":
+            raise Refuse(f"{repo.slug}: chỉ cho phép thêm file migration mới (A), không sửa/xoá ({status} {rel})")
+        m = MIGRATION_FILE_RE.match(rel)
+        if not m:
+            raise Refuse(f"{repo.slug}: tên file migration không hợp lệ: {rel}")
+        our_versions.append(m.group(1))
+    if not our_versions:
+        raise Refuse(f"{repo.slug}: không có file migration mới nào")
+    if len(our_versions) != len(set(our_versions)):
+        raise Refuse(f"{repo.slug}: trùng timestamp trong chính nhánh ({', '.join(our_versions)})")
+
+    log(f"{branch} ({repo.slug}): đang chạy check cục bộ @ {push_sha[:9]} ({len(changed)} file, test={test_verdict})")
+    check_err = run_local_checks(repo, push_sha)
+    if check_err:
+        log(f"{branch} ({repo.slug}): CI THẤT BẠI: {check_err}")
+        settle_file(
+            path,
+            verdict,
+            "ci_failed",
+            check_err,
+            extra={"repo": repo.slug, "sha_checked": push_sha, "test_verdict": test_verdict},
+        )
+        ping(f"{repo.slug} gate: check lỗi", f"{branch}: {check_err}")
+        return
+
+    # 1. Inspect live migration list BEFORE merging so foreign pending migrations never get pushed.
+    list_res = run_supabase_cmd(["pnpm", "supabase:migration:list"], cwd=repo.path)
+    if list_res.returncode != 0:
+        raise Busy(f"supabase:migration:list lỗi: {_format_cmd_failure(['pnpm', 'supabase:migration:list'], list_res)}")
+    try:
+        local_only, remote_versions = parse_migration_list(f"{list_res.stdout}\n{list_res.stderr}")
+    except ValueError as exc:
+        raise Busy(f"không đọc được output supabase:migration:list: {exc}") from None
+    if local_only:
+        raise Busy(f"{repo.slug} đang có migration local chưa áp dụng ({', '.join(local_only)}) — tránh push nhầm")
+    remote_set = set(remote_versions)
+    collisions = sorted(v for v in our_versions if v in remote_set)
+    if collisions:
+        raise Refuse(f"{repo.slug}: timestamp trùng với prod ({', '.join(collisions)}) — hãy đổi timestamp mới hơn")
+    if remote_versions:
+        newest_remote = max(remote_versions)
+        older = sorted(v for v in our_versions if v <= newest_remote)
+        if older:
+            raise Refuse(
+                f"{repo.slug}: migration {', '.join(older)} cũ hơn bản mới nhất trên prod ({newest_remote}) — hãy đổi timestamp mới hơn"
+            )
+
+    if git("branch", "--show-current", cwd=repo.path) != repo.default_branch:
+        raise Busy(f"{repo.slug} đã đổi nhánh trong lúc kiểm — gọi lại vdt-gate.sh")
+    if git("status", "--porcelain", cwd=repo.path):
+        raise Busy(f"{repo.slug} working tree vừa bẩn trong lúc kiểm — gọi lại vdt-gate.sh")
+    if git("rev-parse", f"refs/heads/{repo.default_branch}", cwd=repo.path) != main_sha:
+        raise Busy(f"{repo.slug} {repo.default_branch} vừa thay đổi trong lúc kiểm — gọi lại vdt-gate.sh")
+
+    git("merge", "--ff-only", push_sha, cwd=repo.path)
+    merged_sha = git("rev-parse", "HEAD", cwd=repo.path)
+    if merged_sha != push_sha:
+        raise Refuse(f"xác nhận local merge {repo.slug} thất bại (HEAD={merged_sha[:9]} != {push_sha[:9]})")
+
+    # 2. Dry-run first (safe rollback to main_sha if dry-run fails).
+    dry_cmd = ["pnpm", "supabase:db:push", "--dry-run"]
+    dry_res = run_supabase_cmd(dry_cmd, cwd=repo.path)
+    if dry_res.returncode != 0:
+        git("reset", "--keep", main_sha, cwd=repo.path, check=False)
+        err = _format_cmd_failure(dry_cmd, dry_res)
+        log(f"{branch} ({repo.slug}): CI THẤT BẠI (dry-run): {err}")
+        settle_file(
+            path,
+            verdict,
+            "ci_failed",
+            f"dry-run failed: {err}",
+            extra={"repo": repo.slug, "sha_checked": push_sha, "test_verdict": test_verdict},
+        )
+        ping(f"{repo.slug} gate: dry-run lỗi", f"{branch}: {err}")
+        return
+
+    # 3. Apply migration to prod.
+    push_cmd = ["pnpm", "supabase:db:push", "--yes"]
+    push_res = run_supabase_cmd(push_cmd, cwd=repo.path)
+    if push_res.returncode != 0:
+        err = _format_cmd_failure(push_cmd, push_res)
+        log(f"{branch} ({repo.slug}): DEPLOY LỖI (db push): {err}")
+        settle_file(
+            path,
+            verdict,
+            "deploy_failed",
+            err,
+            extra={"repo": repo.slug, "merge_sha": merged_sha, "test_verdict": test_verdict},
+        )
+        ping(f"{repo.slug} gate: migration LỖI", f"{branch}: {err}")
+        return
+
+    # 4. Best-effort E2E schema refresh in vyductan.dev.
+    refresh_note = ""
+    vdt_app = repo.path.parent / "apps" / "vyductan.dev"
+    if vdt_app.is_dir():
+        try:
+            ref_res = run_supabase_cmd(["pnpm", "-F", "e2e", "db:refresh-schema"], cwd=vdt_app, timeout=E2E_REFRESH_TIMEOUT_S)
+            if ref_res.returncode == 0:
+                log(f"{branch} ({repo.slug}): đã làm mới schema E2E")
+            else:
+                refresh_note = f"Cảnh báo: db:refresh-schema lỗi ({_format_cmd_failure(['pnpm', '-F', 'e2e', 'db:refresh-schema'], ref_res)}) — chạy lại tay nếu cần."
+        except Exception as exc:  # noqa: BLE001 - prod migration already succeeded
+            refresh_note = f"Cảnh báo: db:refresh-schema lỗi ({type(exc).__name__}: {exc}) — chạy lại tay nếu cần."
+
+    settle_file(
+        path,
+        verdict,
+        "deployed",
+        f"prod migrated ({', '.join(our_versions)}) & merged -> {repo.default_branch} = {merged_sha}",
+        extra={"repo": repo.slug, "merge_sha": merged_sha, "migrations": our_versions, "test_verdict": test_verdict},
+    )
+    _cleanup_sidecars(path.name)
+    cleanup_deployed_worktree(branch, repo=repo)
+    log(f"{branch} ({repo.slug}): LOCAL MERGED ({merged_sha[:9]}, {len(changed)} file, test={test_verdict})")
+    if repo.post_merge_note:
+        log(f"{branch} ({repo.slug}): NHẮC NGƯỜI DÙNG: {repo.post_merge_note}")
+    if refresh_note:
+        log(f"{branch} ({repo.slug}): NHẮC NGƯỜI DÙNG: {refresh_note}")
+    ping(f"{repo.slug}: migration đã lên prod", f"{branch} ({', '.join(our_versions)}) merged -> {repo.default_branch}")
+
+
 def _process_local_merge(
     path: Path,
     verdict: dict,
@@ -963,7 +1189,7 @@ def process(
     prs = _json(prs_file(), {})
     try:
         repo = resolve_repo(verdict, branch, check_wt=True)
-        if repo.has_remote and not check_only and (fetched_repos is None or repo.slug not in fetched_repos):
+        if repo.ship_mode.startswith("github-pr") and repo.has_remote and not check_only and (fetched_repos is None or repo.slug not in fetched_repos):
             try:
                 git("fetch", "-q", "origin", repo.default_branch, cwd=repo.path)
             except RuntimeError as exc:
@@ -972,6 +1198,20 @@ def process(
                 fetched_repos.add(repo.slug)
 
         push_sha, changed, test_verdict, main_sha = checks(verdict, path.name, repo)
+
+        if repo.ship_mode == "supabase-migrate":
+            _process_supabase_migrate(
+                path,
+                verdict,
+                branch,
+                push_sha,
+                main_sha,
+                changed,
+                test_verdict,
+                repo,
+                check_only,
+            )
+            return
 
         if repo.ship_mode == "local-merge":
             _process_local_merge(
